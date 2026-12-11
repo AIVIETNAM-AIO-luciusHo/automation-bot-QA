@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{comment_task_data, diagnostic, heading, taskish};
+use super::{comment_task_data, diagnostic, heading};
 use crate::{Diagnostic, Level};
 
 pub(super) struct Line {
@@ -121,7 +121,7 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
     let mut diagnostics = Vec::new();
     let mut open_fence: Option<(u8, usize, usize)> = None;
     let mut inline_end = None;
-    let mut comment: Option<(usize, Vec<(usize, &str)>)> = None;
+    let mut comment: Option<(usize, bool)> = None;
 
     for (row, raw) in rows.into_iter().enumerate() {
         let number = row + 1;
@@ -155,18 +155,27 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
         let last_comment_end = raw.rfind("-->");
         let first_token = raw.len() - raw.trim_start().len();
         while at < raw.len() || comment.is_some() {
-            if let Some((start, body)) = &mut comment {
+            if let Some((start, has_task)) = &mut comment {
                 removed_comment = true;
                 let Some(end) = raw[at..].find("-->") else {
-                    body.push((number, &raw[at..]));
+                    *has_task = *has_task || comment_task_data(&raw[at..]);
                     break;
                 };
-                body.push((number, &raw[at..at + end]));
-                if body.iter().any(|(_, part)| comment_task_data(part)) {
+                if *has_task || comment_task_data(&raw[at..at + end]) {
                     diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, Some(*start)));
                 }
                 comment = None;
                 at += end + 3;
+                let tail = &raw[at..];
+                if let Some(rest) = indent(tail) {
+                    let spaces = line.syntax.len() + tail.len() - rest.len();
+                    if spaces < 4 && line.syntax.bytes().all(|b| b == b' ') {
+                        if let Some((byte, length)) = opener(rest) {
+                            open_fence = Some((byte, length, number));
+                            break;
+                        }
+                    }
+                }
             } else if let Some((end_row, end_at)) = inline_end {
                 if row < end_row {
                     line.push(&raw[at..], true);
@@ -179,7 +188,7 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
                 && !escaped(raw, at)
                 && (at == first_token || last_comment_end.is_some_and(|end| end >= at + 4))
             {
-                comment = Some((number, Vec::new()));
+                comment = Some((number, false));
                 at += 4;
             } else if raw[at..].starts_with('`') {
                 if escaped(raw, at) {
@@ -213,12 +222,10 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
     if let Some((_, _, start)) = open_fence {
         diagnostics.push(diagnostic("UNCLOSED_FENCE", Level::Error, Some(start)));
     }
-    if let Some((start, body)) = comment {
+    if let Some((start, has_task)) = comment {
         diagnostics.push(diagnostic("UNCLOSED_COMMENT", Level::Error, Some(start)));
-        for (number, part) in body {
-            if heading(part.trim()).is_some_and(|(_, _, head)| taskish(head)) {
-                diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, Some(number)));
-            }
+        if has_task {
+            diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, Some(start)));
         }
     }
     (lines, diagnostics)

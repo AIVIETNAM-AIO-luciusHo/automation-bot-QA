@@ -85,7 +85,9 @@ tiêu đề cột và giá trị ưu tiên dùng casefold Unicode, đổi `đ` t
 NFD, bỏ ký tự có combining class khác 0 và gộp khoảng trắng. Tra tên/alias
 trong danh bạ dùng NFC, sau đó casefold và gộp khoảng trắng, giữ dấu.
 Giá trị task giữ dạng Unicode parser nhận được. Hash chưa có bước NFC
-hay NFD riêng.
+hay NFD riêng. Phần số của ID trong heading `TASK-<số>` nhận chữ số
+thập phân Unicode (nhóm `Nd` như `\d` của Python) và giữ nguyên dạng
+chữ số trong ID.
 
 ## Vô hiệu hóa nội dung do người dùng nhập
 
@@ -103,8 +105,8 @@ ASCII, `#` trước chữ số ASCII, cả cụm `://`, và dấu `!` ngay trư�
 | M1.6, `comment-open-in-prose-debt`. Python coi dấu mở nằm giữa văn xuôi là comment không đóng và nuốt heading tiếp theo. | **Rust: hành vi mong muốn** — chỉ mở comment kéo dài khi `<!--` là token đầu tiên ngoài khoảng trắng trên dòng và nằm ngoài code. Giữ văn xuôi có dấu mở chưa đóng trên cùng dòng và giữ task kế tiếp. |
 | M1.6, `tilde-separated-heading-debt` và `misspelled-heading`. Python bỏ qua `TASK ~ 002` và hiện đã cảnh báo với `TASKS-002`. | **Rust: hành vi mong muốn** — báo lỗi có số dòng cho heading task dùng dấu phân cách sai như `TASK ~ 002`, đồng thời giữ cảnh báo cho `TASKS-002`. |
 | M1.6, `fence-four-space-indent-debt`. Python nhận fence thụt bốn dấu cách là fence mở. | **Rust: hành vi mong muốn** — ở cấp tài liệu, xem dòng thụt bốn dấu cách là code thụt lề. Heading hợp lệ bên dưới vẫn được parse. |
-| M1.6, `comment-multiline-table` và `comment-field`. Hai ca nợ cũ hiện đã có `COMMENTED_TASK`. | **Rust: hành vi mong muốn** — giữ một cảnh báo tại dòng mở cho comment thật có bảng hoặc trường task, không lấy dữ liệu bị comment. |
-| Ranh giới comment/code, `comment-open-in-inline-code-debt`, `comment-closed-in-inline-code-debt` và `table-multibacktick-span-debt`. Python bỏ literal comment hoặc báo lỗi oan, và tách nhầm pipe trong code span nhiều backtick. | **Rust: hành vi mong muốn** — nhận diện đúng delimiter code span theo độ dài, giữ nguyên literal và pipe trong span, nhận diện comment và fence theo ngữ cảnh bằng cùng bộ quét. |
+| M1.6, `comment-multiline-table` và `comment-field`. Hai ca nợ cũ hiện đã có `COMMENTED_TASK`. Với `comment-unclosed`, Python đặt cảnh báo tại dòng heading bị ẩn. | **Rust: hành vi mong muốn** — giữ một cảnh báo tại dòng mở cho mỗi comment thật chứa heading, bảng hoặc trường task, kể cả comment chưa đóng. Comment chưa đóng có thêm `UNCLOSED_COMMENT` tại dòng mở. Bỏ qua dữ liệu nằm trong comment. |
+| Ranh giới comment/code, `comment-open-in-inline-code-debt`, `comment-closed-in-inline-code-debt` và `table-multibacktick-span-debt`. Python bỏ literal comment hoặc báo lỗi oan, và tách nhầm pipe trong code span nhiều backtick. | **Rust: hành vi mong muốn** — nhận diện đúng delimiter code span theo độ dài, giữ nguyên literal (kể cả `<br>`) và pipe trong span, nhận diện comment và fence theo ngữ cảnh bằng cùng bộ quét. Nhận fence ở đầu phần nhìn thấy của dòng sau khi comment đóng. |
 | `neutralize-gh-number-and-sha-debt`, `neutralize-existing-code-span-debt` và `neutralize-mentions-references-urls`. Python giữ nguyên `GH-N` và SHA, còn việc chèn backtick mù ngữ cảnh có thể làm vỡ code span. Kế hoạch migration ghi nhận backlink `#1` ở E2E, nguyên nhân chưa xác định. | **Rust: hành vi mong muốn** — giữ nội dung hiển thị nhưng vô hiệu hóa `@`, tham chiếu `#N` kể cả `owner/repo#N`, `GH-N`, SHA được GitHub tự liên kết, URL và ảnh ngoài trong dữ liệu người dùng. Giữ phân công `@login` do bot sinh. Kiểm thử chuỗi đầu ra và kiểm tra backlink trên GitHub QA trước khi coi việc vô hiệu hóa là đạt. |
 
 Các ca mang hậu tố `-debt` lưu hành vi Python thực tế. Test Rust cho các

@@ -3,6 +3,9 @@ mod scan;
 
 use std::collections::{HashMap, HashSet};
 
+use caseless::Caseless;
+use unicode_normalization::{char::canonical_combining_class, UnicodeNormalization};
+
 use crate::{Diagnostic, Level, Priority, Task};
 
 fn diagnostic(code: &str, level: Level, line: Option<usize>) -> Diagnostic {
@@ -67,45 +70,19 @@ fn misspelled(head: &str) -> bool {
     rest.len() < suffix.len() && !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
 }
 
-// shortcut: hỗ trợ dấu tiếng Việt cho các alias hiện có. Casefold và NFD
-// tổng quát cần dependency Unicode khi môi trường có crate tương ứng.
 fn fold(text: &str) -> String {
     let normalized: String = text
         .chars()
-        .flat_map(char::to_lowercase)
-        .filter_map(|c| {
-            if matches!(
-                c,
-                '\u{300}'
-                    | '\u{301}'
-                    | '\u{302}'
-                    | '\u{303}'
-                    | '\u{306}'
-                    | '\u{309}'
-                    | '\u{31b}'
-                    | '\u{323}'
-            ) {
-                return None;
-            }
-            Some(match c {
-                'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ'
-                | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' => 'a',
-                'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => {
-                    'e'
-                }
-                'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' => 'i',
-                'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ'
-                | 'ớ' | 'ở' | 'ỡ' | 'ợ' => 'o',
-                'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => {
-                    'u'
-                }
-                'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
-                'đ' => 'd',
-                _ => c,
-            })
-        })
+        .default_case_fold()
+        .map(|c| if c == 'đ' { 'd' } else { c })
+        .nfd()
+        .filter(|&c| canonical_combining_class(c) == 0)
         .collect();
-    normalized.split_whitespace().collect::<Vec<_>>().join(" ")
+    normalized
+        .split(|c: char| c.is_whitespace() || matches!(c, '\x1c'..='\x1f'))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn field(name: &str) -> Option<&'static str> {
@@ -154,32 +131,33 @@ fn comment_task_data(line: &str) -> bool {
         .is_some_and(|(name, _)| field(name).is_some())
 }
 
-fn replace_breaks(text: &str) -> String {
+fn replace_breaks(mut text: &str, mut syntax: &str) -> String {
     let mut result = String::new();
-    let mut rest = text;
-    while let Some(at) = rest.find('<') {
-        result.push_str(&rest[..at]);
-        rest = &rest[at..];
-        if rest
+    while let Some(at) = syntax.find('<') {
+        result.push_str(&text[..at]);
+        text = &text[at..];
+        syntax = &syntax[at..];
+        if syntax
             .get(..3)
             .is_some_and(|tag| tag.eq_ignore_ascii_case("<br"))
         {
-            let tail = rest[3..].trim_start();
+            let tail = syntax[3..].trim_start();
             if let Some(after) = tail.strip_prefix('>').or_else(|| tail.strip_prefix("/>")) {
                 result.push('\n');
-                rest = after;
+                text = &text[syntax.len() - after.len()..];
+                syntax = after;
                 continue;
             }
         }
         result.push('<');
-        rest = &rest[1..];
+        text = &text[1..];
+        syntax = &syntax[1..];
     }
-    result.push_str(rest);
+    result.push_str(text);
     result
 }
 
 fn list(text: &str) -> Vec<String> {
-    let text = replace_breaks(text);
     let mut seen = HashSet::new();
     text.split([',', ';', '\n'])
         .map(str::trim)
@@ -202,7 +180,7 @@ struct Section {
     title: String,
     line: usize,
     fields: HashMap<&'static str, String>,
-    description: Vec<String>,
+    description: Vec<scan::Line>,
     acceptance: Vec<String>,
     mode: Mode,
 }
@@ -232,6 +210,11 @@ impl Section {
             diagnostics.push(diagnostic("INVALID_TASK", Level::Error, Some(self.line)));
             return None;
         }
+        let (description, syntax): (Vec<_>, Vec<_>) = self
+            .description
+            .into_iter()
+            .map(|line| (line.text, line.syntax))
+            .unzip();
         Some(Task {
             acceptance_criteria: self.acceptance,
             assignees: list(get("assignees")),
@@ -240,7 +223,7 @@ impl Section {
                 .into_iter()
                 .filter(|d| !matches!(d.as_str(), "-" | "–" | "—"))
                 .collect(),
-            description: replace_breaks(&self.description.join("\n"))
+            description: replace_breaks(&description.join("\n"), &syntax.join("\n"))
                 .trim()
                 .to_owned(),
             epic,
@@ -360,9 +343,12 @@ pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnost
                             | "epic" | "depends"),
                         ) => {
                             let start = offset + body.len() - value.len();
-                            section
-                                .fields
-                                .insert(key, line.text[start..].trim().to_owned());
+                            let text = &line.text[start..];
+                            let value = match key {
+                                "priority" | "epic" => text.trim().to_owned(),
+                                _ => replace_breaks(text, &line.syntax[start..]),
+                            };
+                            section.fields.insert(key, value);
                         }
                         Some(_) => (),
                         None => {
@@ -371,7 +357,7 @@ pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnost
                     }
                 }
             }
-            Mode::Description => section.description.push(line.text),
+            Mode::Description => section.description.push(line),
             Mode::Acceptance => {
                 if let Some(item) = bullet(body).filter(|item| !item.is_empty()) {
                     let start = offset + body.len() - item.len();

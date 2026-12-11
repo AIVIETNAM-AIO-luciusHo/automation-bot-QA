@@ -123,6 +123,11 @@ fn allowlisted_cases_follow_rust_contract() {
                 "Ví dụ <!-- chưa đóng",
                 vec![],
             ),
+            "comment-unclosed" => (
+                &["TASK-001"][..],
+                "",
+                vec![("UNCLOSED_COMMENT", Some(3)), ("COMMENTED_TASK", Some(3))],
+            ),
             "fence-four-space-indent-debt" => (&["TASK-001", "TASK-002"][..], "", vec![]),
             "tilde-separated-heading-debt" => {
                 (&["TASK-001"][..], "", vec![("MALFORMED_ID", Some(3))])
@@ -139,21 +144,33 @@ fn allowlisted_cases_follow_rust_contract() {
         );
         assert_eq!(tasks[0].description, description, "{name}");
         assert_eq!(positions(&diagnostics), expected, "{name}");
-        assert!(diagnostics.iter().all(|d| json!(d.level) == "error"));
+        for diagnostic in diagnostics {
+            let level = if diagnostic.code == "COMMENTED_TASK" {
+                "warning"
+            } else {
+                "error"
+            };
+            assert_eq!(json!(diagnostic.level), level, "{name}");
+            assert_eq!(diagnostic.task_id, None, "{name}");
+        }
     }
 }
 
 #[test]
 fn multiline_code_spans_preserve_pipes_and_comment_literals() {
     for ticks in ["`", "``"] {
-        let description = format!("Ví dụ {ticks}a|b\n<!-- literal\nđóng{ticks}");
-        let (tasks, diagnostics) = parse_markdown(
-            &format!("## TASK-001: X\n### Mô tả\n{description}\n## TASK-002: Y\n"),
-            "tasks.md",
+        let description = format!("Ví dụ {ticks} <br> | <!--\nđóng{ticks}");
+        let input = format!(
+            "## TASK-001: X\n- Labels: {ticks}<br>{ticks}<br>backend\n### Mô tả\n{description}<BR/>Sau\n## TASK-002: Y\n"
         );
+        let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         assert_eq!(tasks.len(), 2);
-        assert_eq!(tasks[0].description, description);
+        assert_eq!(tasks[0].description, format!("{description}\nSau"));
+        assert_eq!(
+            tasks[0].labels,
+            [format!("{ticks}<br>{ticks}"), "backend".into()]
+        );
     }
 }
 
@@ -238,4 +255,59 @@ fn task_heading_ids_accept_unicode_decimal_digits() {
             ("MALFORMED_ID", Some(5)),
         ]
     );
+}
+
+#[test]
+fn unicode_field_names_and_priority_use_full_casefold_and_nfd() {
+    for heading in [
+        "Dëscription",
+        "De\u{308}scription",
+        "Déścrīption",
+        "Deſcription",
+    ] {
+        let input = format!(
+            "## TASK-١٢: Tiêu đề\n- Õwnēr: TV01\n- Aſſignee: Nguye\u{302}\u{303}n\n- Prio\u{308}rity: hïgh\n### {heading}\nGiữ dấu"
+        );
+        let (tasks, diagnostics) = parse_markdown(&input, "vi.md");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(tasks[0].assignees, ["Nguye\u{302}\u{303}n"]);
+        assert_eq!(json!(tasks[0].priority), "high");
+        assert_eq!(tasks[0].description, "Giữ dấu");
+    }
+    let (tasks, diagnostics) =
+        parse_markdown("## TASK-001: A\n- Õwnēr: TV01\n- Priörity: HIGH", "vi.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks[0].assignees, ["TV01"]);
+    assert_eq!(json!(tasks[0].priority), "high");
+}
+
+#[test]
+fn unclosed_comment_reports_task_data_once_at_the_opening() {
+    for body in [
+        "- Owner: Hide",
+        "## TASK-002: Ẩn\n## TASK-003: Cũng ẩn",
+        "- Owner: Hide\n## TASK-002: Ẩn",
+        "| Mã | Công việc |",
+    ] {
+        let (tasks, diagnostics) =
+            parse_markdown(&format!("## TASK-001: Hiện\n<!--\n{body}"), "tasks.md");
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(
+            positions(&diagnostics),
+            [("UNCLOSED_COMMENT", Some(2)), ("COMMENTED_TASK", Some(2))]
+        );
+    }
+    let (_, diagnostics) = parse_markdown("## TASK-001: Hiện\n<!-- Ghi chú", "tasks.md");
+    assert_eq!(positions(&diagnostics), [("UNCLOSED_COMMENT", Some(2))]);
+}
+
+#[test]
+fn fence_can_open_after_a_multiline_comment_closes() {
+    let (tasks, diagnostics) = parse_markdown(
+        "## TASK-001: Hiện\n<!-- ghi chú\n--> ~~~\n## TASK-002: Ẩn\n~~~\n## TASK-003: Hiện",
+        "tasks.md",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let ids: Vec<_> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, ["TASK-001", "TASK-003"]);
 }
