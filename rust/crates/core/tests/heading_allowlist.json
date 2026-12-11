@@ -1,0 +1,7 @@
+{
+  "comment-closed-in-inline-code-debt": "Giữ nguyên comment literal trong code span đã đóng.",
+  "comment-open-in-inline-code-debt": "Giữ nguyên dấu mở HTML trong code span, không sinh UNCLOSED_COMMENT.",
+  "comment-open-in-prose-debt": "Giữ dấu mở giữa văn xuôi trên cùng dòng và đọc task tiếp theo.",
+  "fence-four-space-indent-debt": "Bốn dấu cách mở code thụt lề, heading bên dưới vẫn có hiệu lực.",
+  "tilde-separated-heading-debt": "Dấu phân cách ~ tạo lỗi MALFORMED_ID tại dòng heading."
+}

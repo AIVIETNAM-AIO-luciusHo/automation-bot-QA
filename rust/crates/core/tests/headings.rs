@@ -1,0 +1,223 @@
+use github_bot_core::{parse_markdown, Diagnostic, Task};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+const CASES: &str = include_str!("../../../../golden/cases.json");
+const EXPECTED: &str = include_str!("../../../../golden/expected.json");
+const ALLOWLIST: &str = include_str!("heading_allowlist.json");
+
+// Các ca có bảng hoạt động hoặc backlog thuộc R2b. Bảng ẩn trong comment
+// vẫn thuộc R2a vì chỉ cần kiểm tra cảnh báo của bộ quét.
+const R2B: &[&str] = &[
+    "table-vietnamese-assignments",
+    "table-inline-code-pipe",
+    "table-escaped-pipe",
+    "table-multibacktick-span-debt",
+    "table-nfd-header",
+    "backlog-section-7",
+    "mixed-formats-errors",
+    "table_without_separator",
+    "separator_single_dash_aligned",
+    "separator_two_dashes",
+    "table_without_leading_pipe",
+    "blank_line_splits_table",
+    "orphan_row_different_width",
+    "orphan_row_single_cell",
+];
+
+fn parse_case(case: &Value) -> (Vec<Task>, Vec<Diagnostic>) {
+    parse_markdown(
+        case["markdown"].as_str().unwrap(),
+        case["source_file"].as_str().unwrap_or("tasks.md"),
+    )
+}
+
+fn snapshot(diagnostics: &[Diagnostic]) -> Vec<Value> {
+    diagnostics
+        .iter()
+        .map(|d| json!({"code": d.code, "level": d.level, "line": d.line, "task_id": d.task_id}))
+        .collect()
+}
+
+#[test]
+fn heading_golden() {
+    let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
+    let expected: Vec<Value> = serde_json::from_str(EXPECTED).unwrap();
+    let allowlist: BTreeMap<String, String> = serde_json::from_str(ALLOWLIST).unwrap();
+    assert_eq!(cases.len(), expected.len());
+
+    let mut matched = 0;
+    let mut skipped = Vec::new();
+    let mut intentional = 0;
+    for (case, expected) in cases.iter().zip(expected) {
+        assert_eq!(case["name"], expected["name"]);
+        let name = case["name"].as_str().unwrap();
+        if R2B.contains(&name) {
+            skipped.push(name);
+            continue;
+        }
+        if allowlist.contains_key(name) {
+            intentional += 1;
+            continue;
+        }
+
+        // Một số fixture kèm diagnostics của danh bạ, phân giải và API.
+        let parser_diagnostics: Vec<_> = expected["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| {
+                !matches!(
+                    d["code"].as_str().unwrap(),
+                    "MEMBERS_ERROR"
+                        | "UNKNOWN_MEMBER"
+                        | "UNKNOWN_LOGIN"
+                        | "INVALID_LOGIN"
+                        | "LOGIN_CONFLICT"
+                        | "LABEL_MISSING"
+                        | "REPO_NOT_FOUND"
+                        | "BAD_RESPONSE"
+                )
+            })
+            .cloned()
+            .collect();
+        let (tasks, diagnostics) = parse_case(case);
+        assert_eq!(
+            serde_json::to_value(tasks).unwrap(),
+            expected["tasks"],
+            "{name}"
+        );
+        assert_eq!(snapshot(&diagnostics), parser_diagnostics, "{name}");
+        matched += 1;
+    }
+    assert_eq!(intentional, allowlist.len());
+    assert_eq!(skipped.len(), R2B.len());
+    println!(
+        "{matched} ca khớp, {intentional} ca allowlist, {} ca R2b bỏ qua",
+        skipped.len()
+    );
+}
+
+fn positions(diagnostics: &[Diagnostic]) -> Vec<(&str, Option<usize>)> {
+    diagnostics
+        .iter()
+        .map(|d| (d.code.as_str(), d.line))
+        .collect()
+}
+
+#[test]
+fn allowlisted_cases_follow_rust_contract() {
+    let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
+    let allowlist: BTreeMap<String, String> = serde_json::from_str(ALLOWLIST).unwrap();
+    for (name, reason) in allowlist {
+        assert!(!reason.trim().is_empty(), "{name}");
+        let case = cases.iter().find(|c| c["name"] == name).unwrap();
+        let (tasks, diagnostics) = parse_case(case);
+        let (ids, description, expected) = match name.as_str() {
+            "comment-closed-in-inline-code-debt" => {
+                (&["TASK-001"][..], "Ví dụ `<!-- literal -->`", vec![])
+            }
+            "comment-open-in-inline-code-debt" => (&["TASK-001"][..], "Ví dụ `<!--`", vec![]),
+            "comment-open-in-prose-debt" => (
+                &["TASK-001", "TASK-002"][..],
+                "Ví dụ <!-- chưa đóng",
+                vec![],
+            ),
+            "fence-four-space-indent-debt" => (&["TASK-001", "TASK-002"][..], "", vec![]),
+            "tilde-separated-heading-debt" => {
+                (&["TASK-001"][..], "", vec![("MALFORMED_ID", Some(3))])
+            }
+            _ => panic!("Thiếu test hành vi đích cho {name}"),
+        };
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|task| task.id.as_str())
+                .collect::<Vec<_>>(),
+            ids,
+            "{name}"
+        );
+        assert_eq!(tasks[0].description, description, "{name}");
+        assert_eq!(positions(&diagnostics), expected, "{name}");
+        assert!(diagnostics.iter().all(|d| json!(d.level) == "error"));
+    }
+}
+
+#[test]
+fn multiline_code_spans_preserve_pipes_and_comment_literals() {
+    for ticks in ["`", "``"] {
+        let description = format!("Ví dụ {ticks}a|b\n<!-- literal\nđóng{ticks}");
+        let (tasks, diagnostics) = parse_markdown(
+            &format!("## TASK-001: X\n### Mô tả\n{description}\n## TASK-002: Y\n"),
+            "tasks.md",
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(tasks.len(), 2);
+        assert_eq!(tasks[0].description, description);
+    }
+}
+
+#[test]
+fn nested_fences_close_only_with_the_outer_delimiter() {
+    let (tasks, diagnostics) = parse_markdown(
+        "````md\n```\n~~~\n````lang\n<!--\n## TASK-001: Ẩn\n`````\n## TASK-002: Hiện\n",
+        "tasks.md",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].id, "TASK-002");
+}
+
+#[test]
+fn comment_immediately_before_heading_preserves_task() {
+    let (tasks, diagnostics) = parse_markdown(
+        "<!--\n- Phụ trách: TV99\n--> ## TASK-001: Hiện\n- Phụ trách: TV01\n",
+        "tasks.md",
+    );
+    assert_eq!(positions(&diagnostics), [("COMMENTED_TASK", Some(1))]);
+    assert_eq!(tasks[0].assignees, ["TV01"]);
+}
+
+#[test]
+fn preserves_unicode_values_and_counts_crlf_and_unicode_line_breaks() {
+    let (tasks, diagnostics) = parse_markdown(
+        "\u{feff}## TASK-001: Cà phê ☕\r\n- PHU\u{323} TRA\u{301}CH: Nguye\u{302}\u{303}n An\r\n- Ưu tiên: TRUNG BI\u{300}NH\r\n### MO\u{302} TA\u{309}\u{2028}Một\u{85}Hai\r\n## TASK ~ 002: lỗi",
+        "vi.md",
+    );
+    assert_eq!(positions(&diagnostics), [("MALFORMED_ID", Some(7))]);
+    let task = &tasks[0];
+    assert_eq!(task.title, "Cà phê ☕");
+    assert_eq!(task.assignees, ["Nguye\u{302}\u{303}n An"]);
+    assert_eq!(json!(task.priority), "medium");
+    assert_eq!(task.description, "Một\nHai");
+    assert_eq!(task.source_file, "vi.md");
+}
+
+#[test]
+fn inline_spans_match_exact_runs_and_cannot_leave_an_atx_heading() {
+    let (tasks, diagnostics) = parse_markdown(
+        "## TASK-001: Tiêu đề `\n- Phụ trách: TV01\n### Mô tả\n` rời\n\nVí dụ ``a ` | <!--\nb``\n",
+        "tasks.md",
+    );
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks[0].assignees, ["TV01"]);
+    assert_eq!(tasks[0].description, "` rời\n\nVí dụ ``a ` | <!--\nb``");
+}
+
+#[test]
+fn validates_ids_and_preserves_all_heading_fields() {
+    let (tasks, diagnostics) = parse_markdown(
+        "## TASK-001: A\n- Hỗ trợ: TV02; TV03; TV02\n- GitHub: @example-dev-1<br />@@other\n- Epic: một  hai\n- Phụ thuộc: —, TASK-002\n- Module: backend<br>auth\n### Description\nA<BR/>B\n### Acceptance criteria\n* [x] C\n## TASK-001: trùng\n",
+        "tasks.md",
+    );
+    assert_eq!(positions(&diagnostics), [("DUPLICATE_ID", Some(11))]);
+    assert_eq!(tasks.len(), 1);
+    let task = &tasks[0];
+    assert_eq!(task.collaborators, ["TV02", "TV03"]);
+    assert_eq!(task.github, ["example-dev-1", "@other"]);
+    assert_eq!(task.epic, "một hai");
+    assert_eq!(task.dependencies, ["TASK-002"]);
+    assert_eq!(task.labels, ["backend", "auth"]);
+    assert_eq!(task.description, "A\nB");
+    assert_eq!(task.acceptance_criteria, ["C"]);
+}

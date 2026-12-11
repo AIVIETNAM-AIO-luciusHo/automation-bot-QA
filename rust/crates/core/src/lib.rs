@@ -123,3 +123,6 @@ pub fn read_markdown(workspace: &Path, path: &Path) -> Result<String, LoadError>
 
 #[cfg(test)]
 mod tests;
+
+mod markdown;
+pub use markdown::parse_markdown;
