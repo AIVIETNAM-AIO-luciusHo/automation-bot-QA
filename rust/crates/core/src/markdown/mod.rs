@@ -1,3 +1,4 @@
+mod decimal;
 mod scan;
 
 use std::collections::{HashMap, HashSet};
@@ -38,7 +39,7 @@ fn heading(line: &str) -> Option<(usize, bool, &str)> {
 }
 
 fn taskish(head: &str) -> bool {
-    let decorated = head.trim_start_matches(|c: char| c.is_ascii_digit());
+    let decorated = head.trim_start_matches(decimal::is_decimal_digit);
     let head = decorated.strip_prefix(['.', ')']).unwrap_or(head);
     let head = head.trim_start_matches(|c: char| c.is_whitespace() || "*_[]()".contains(c));
     let Some(prefix) = head.get(..4) else {
@@ -51,7 +52,7 @@ fn taskish(head: &str) -> bool {
     suffix.starts_with(['-', '–', '—', '_', ':', '#'])
         || suffix
             .trim_start_matches(|c: char| c.is_whitespace() || "-–—_.#:~".contains(c))
-            .starts_with(|c: char| c.is_ascii_digit())
+            .starts_with(decimal::is_decimal_digit)
 }
 
 fn misspelled(head: &str) -> bool {
@@ -62,7 +63,7 @@ fn misspelled(head: &str) -> bool {
         return false;
     }
     let suffix = &head[6..];
-    let rest = suffix.trim_start_matches(|c: char| c.is_ascii_digit());
+    let rest = suffix.trim_start_matches(decimal::is_decimal_digit);
     rest.len() < suffix.len() && !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_')
 }
 
@@ -305,7 +306,7 @@ pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnost
                             .trim()
                             .strip_prefix("TASK-")
                             .is_some_and(|digits| {
-                                !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                                !digits.is_empty() && digits.chars().all(decimal::is_decimal_digit)
                             })
                     });
                     if let Some((prefix, _)) = valid.filter(|_| spaced) {

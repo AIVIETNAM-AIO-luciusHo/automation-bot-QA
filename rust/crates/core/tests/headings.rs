@@ -221,3 +221,21 @@ fn validates_ids_and_preserves_all_heading_fields() {
     assert_eq!(task.description, "A\nB");
     assert_eq!(task.acceptance_criteria, ["C"]);
 }
+
+#[test]
+fn task_heading_ids_accept_unicode_decimal_digits() {
+    let (tasks, diagnostics) = parse_markdown(
+        "## TASK-١٢: Ả Rập\n## TASK-1２𝟛: Hỗn hợp\n## TASK-²: Số mũ\n## TASKS-١٢: Sai tiền tố\n## TASK ~ ١٢: Sai dấu phân cách",
+        "tasks.md",
+    );
+    let ids: Vec<_> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, ["TASK-١٢", "TASK-1２𝟛"]);
+    assert_eq!(
+        positions(&diagnostics),
+        [
+            ("MALFORMED_ID", Some(3)),
+            ("TASK_HEADING_MISMATCH", Some(4)),
+            ("MALFORMED_ID", Some(5)),
+        ]
+    );
+}
