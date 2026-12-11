@@ -1,0 +1,873 @@
+[
+  {
+    "markdown": "## TASK-012: Kiểm tra tạo issue mẫu\n- Phụ trách: TV01\n\n### Mô tả\nNội dung giả cho lần kiểm tra BOT-012.\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading-realcheck"
+  },
+  {
+    "markdown": "﻿## TASK-012: Kiểm tra tạo issue mẫu\n- Phụ trách: TV01\n\n### Mô tả\nNội dung giả cho lần kiểm tra BOT-012.\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading-bom"
+  },
+  {
+    "markdown": "## TASK-012: Kiểm tra tạo issue mẫu\r\n- Phụ trách: TV01\r\n\r\n### Mô tả\r\nNội dung giả cho lần kiểm tra BOT-012.\r\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading-crlf"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n- Ưu tiên: Cao\n\n### Mô tả\nDòng 1\nDòng 2\n### Tiêu chí nghiệm thu\n- [ ] A\n- [x] B\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading-description-acceptance-priority"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n- Ghi chú: x\n- Ưu tiên: Khẩn\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading-unknown-field-priority"
+  },
+  {
+    "markdown": "| Mã | Công việc | Phụ trách | Nhãn | Đầu ra |\n|---|---|---|---|---|\n| T01 | DB | TV01<br>TV03 | backend | x<br>y |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "table-vietnamese-assignments"
+  },
+  {
+    "markdown": "| Mã | Công việc | Phụ trách | Nhãn | Đầu ra |\n|---|---|---|---|---|\n| T01 | DB `a|b` | TV01 | backend | x |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "table-inline-code-pipe"
+  },
+  {
+    "markdown": "| Mã | Công việc | Phụ trách | Nhãn | Đầu ra |\n|---|---|---|---|---|\n| T01 | DB a\\|b | TV01 | backend | x |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "table-escaped-pipe"
+  },
+  {
+    "markdown": "| Mã | Công việc | Phụ trách | Nhãn | Đầu ra |\n|---|---|---|---|---|\n| T01 | DB ``a|b`` | TV01 | backend | x |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "table-multibacktick-span-debt"
+  },
+  {
+    "markdown": "| Mã | Công việc | Phụ trách | Nhãn | Đầu ra |\n|---|---|---|---|---|\n| T01 | Cà phê | TV01 | backend | x |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "table-nfd-header"
+  },
+  {
+    "markdown": "# Backlog dự án github-bot (BOT-001…)\n\nNguồn: `docs/PLAN_GitHub_Automation_Bot_Claude.md` §7. Chưa gắn assignee thật.\n\n| ID | Epic | Công việc | Ưu tiên | Deliverable | Phụ thuộc |\n|---|---|---|---|---|---|\n| BOT-001 | Foundation | Khởi tạo Python package + CLI | P0 | `pyproject.toml`, CLI help | — |\n| BOT-002 | Foundation | Setup pytest/ruff/CI | P0 | Test workflow pass | BOT-001 |\n| BOT-003 | Parser | Định nghĩa `TaskDraft` schema | P0 | Models + validation | BOT-001 |\n| BOT-004 | Parser | Parse heading TASK | P0 | Parser + tests | BOT-003 |\n| BOT-005 | Parser | Parse bảng Markdown tiếng Việt | P0 | Parser + tests | BOT-003 |\n| BOT-006 | Identity | Định nghĩa members registry | P0 | `members.yaml` schema | BOT-003 |\n| BOT-007 | Identity | Resolve + reject ambiguous names | P0 | Resolver + tests | BOT-006 |\n| BOT-008 | GitHub | API client read-only | P0 | Repo/labels/assignees lookup | BOT-001 |\n| BOT-009 | Planner | Issue source marker + dedupe | P0 | Planner + tests | BOT-004, BOT-005, BOT-008 |\n| BOT-010 | Planner | Preview MD/JSON + plan hash | P0 | Dry-run artifact | BOT-009 |\n| BOT-011 | Executor | Apply approved plan | P0 | Issue create + assignee | BOT-007, BOT-010 |\n| BOT-012 | QA | Sandbox E2E + rerun idempotency | P0 | Logs + test report | BOT-011 |\n| BOT-013 | Sync | Safe updates + conflict detection | P1 | Issue sync | BOT-012 |\n| BOT-014 | Dependencies | Dependabot CLI adapter | P1 | Update artifacts | BOT-012 |\n| BOT-015 | Pull Requests | Branch/commit/PR manager | P1 | Dependency PR demo | BOT-014 |\n| BOT-016 | Governance | CI + policy + CODEOWNERS checks | P1 | PR gate report | BOT-015 |\n| BOT-017 | AI Optional | Schema-constrained AI fallback | P2 | Adapter + tests | BOT-012 |\n| BOT-018 | Platform | Multi-repo GitHub App | P2 | Installable app | BOT-016 |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "backlog-section-7"
+  },
+  {
+    "markdown": "# T\n## TASK-001: Tạo API\n- Phụ trách: TV02, TV03\n- GitHub: @dev-2\n- Ưu tiên: Cao\n- Labels: backend, auth\n\n### Mô tả\nDòng 1\n### Tiêu chí nghiệm thu\n- [ ] A\n- [x] B\n\n| Mã | NHIỆM VỤ | Owner | Nhãn | Deliverables |\n|---|---|---|---|---|\n| T01 | DB `a\\|b` | TV01<br>TV03 | db | x<br>y |\n| T01 | trùng | TV01 | | |\n|  | thiếu mã | TV01 | | |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "mixed-formats-errors"
+  },
+  {
+    "markdown": "| Mã | Công việc |\n| T01 | a |\n| T02 | b |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "table_without_separator"
+  },
+  {
+    "markdown": "| Mã | Công việc |\n|:-:|:-:|\n| T01 | a |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "separator_single_dash_aligned"
+  },
+  {
+    "markdown": "| Mã | Công việc |\n|--|--|\n| T01 | a |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "separator_two_dashes"
+  },
+  {
+    "markdown": "Mã | Công việc\n---|---\nT01 | a\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "table_without_leading_pipe"
+  },
+  {
+    "markdown": "```\nnote\n## TASK-001: a\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "unclosed_code_fence_swallows_tasks"
+  },
+  {
+    "markdown": "### TASK-001: a\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "task_heading_level_3"
+  },
+  {
+    "markdown": "| Mã | Công việc |\n|---|---|\n| T01 | a |\n\n| T02 | b |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "blank_line_splits_table"
+  },
+  {
+    "markdown": "## TASK-001: ok\n- Phụ trách: TV01\n\n## TASK001: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading_no_separator_TASK001"
+  },
+  {
+    "markdown": "## TASK-001: ok\n- Phụ trách: TV01\n\n## TASK_001: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading_underscore"
+  },
+  {
+    "markdown": "## TASK-001: ok\n- Phụ trách: TV01\n\n## Task #2: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading_hash_number"
+  },
+  {
+    "markdown": "## TASK-001: ok\n- Phụ trách: TV01\n\n##TASK-002: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "heading_no_space_after_hashes"
+  },
+  {
+    "markdown": "| Mã | Công việc |\n|---|---|\n| T01 | a |\n\n| T02 | b | c |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "orphan_row_different_width"
+  },
+  {
+    "markdown": "| Mã | Công việc |\n|---|---|\n| T01 | a |\n\n| T02 |\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "orphan_row_single_cell"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n## TASK–002: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "malformed-heading-1"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n## TASK.002: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "malformed-heading-2"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n## **TASK-002**: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "malformed-heading-3"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n## [TASK-002] b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "malformed-heading-4"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n## 1. TASK-002: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "malformed-heading-5"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n## TASKS-002\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "misspelled-heading"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n## TASK ~ 002: b\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "tilde-separated-heading-debt"
+  },
+  {
+    "markdown": "# Chỉ có văn bản\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "no-tasks"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n<!-- ## TASK-002: hidden -->\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "comment-single-line"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n<!--\n## TASK-002: hidden\n-->\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "comment-multiline-heading"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n<!--\n| Mã | Công việc |\n|---|---|\n| T02 | Ẩn |\n-->\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "comment-multiline-table"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n<!--\n- Phụ trách: TV99\n-->\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "comment-field"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n<!--\n## TASK-002: hidden\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "comment-unclosed"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n### Mô tả\nVí dụ `<!--`\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "comment-open-in-inline-code-debt"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n### Mô tả\nVí dụ `<!-- literal -->`\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "comment-closed-in-inline-code-debt"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n### Mô tả\nVí dụ <!-- chưa đóng\n## TASK-002: tiếp theo\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "comment-open-in-prose-debt"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n````\n```\n## TASK-002: hidden\n````\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "fence-four-backticks"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n~~~md\n<!--\n## TASK-002: hidden\n~~~\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "fence-tilde-with-comment"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n    ```\n## TASK-002: Tiếp theo\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "fence-four-space-indent-debt"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n`## TASKS-004`\n## `TASKS-005`\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "inline-heading"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-id"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: @EXAMPLE-DEV-1\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-at-login"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: Nguyễn An\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-display-name"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: Nguyễn An\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-nfd-name"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: An\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-alias"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV99\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-unknown"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: @someone-else\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-unknown-login"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: @-invalid\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-invalid-login"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01, An; @example-dev-1\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-dedupe"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n- GitHub: @example-dev-2\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-conflicting-login"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: An\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [An]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "member-duplicate-alias"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n- Nhãn: BACKEND\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "label-existing-casefold"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n- Nhãn: missing-label\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "label-missing"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-match"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7,
+        "state": "closed"
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-match-closed"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7
+      },
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 8
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-duplicate-issues"
+  },
+  {
+    "issues": [
+      {
+        "body": "<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-duplicate-same-issue"
+  },
+  {
+    "issues": [
+      {
+        "body": "<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\nSau marker",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-foreign-position"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=other.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-other-source"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7,
+        "pull_request": null
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "pull-request-null"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7,
+        "pull_request": {}
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "pull-request-empty-dict"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7,
+        "pull_request": {
+          "url": "https://example.invalid/pulls/7"
+        }
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "pull-request-nonempty-dict"
+  },
+  {
+    "markdown": "## TASK-001: @alice #1 https://example.invalid\n- Phụ trách: TV01\n### Mô tả\n@bob ghi owner/repo#12 và ![ảnh](https://example.invalid/a). <tag>\n### Tiêu chí nghiệm thu\n- [ ] @alice #3 https://example.invalid\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "neutralize-mentions-references-urls"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n### Mô tả\nGH-12 và 0123456789abcdef0123456789abcdef01234567\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "neutralize-gh-number-and-sha-debt"
+  },
+  {
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n### Mô tả\n`@alice #1 https://example.invalid`\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "neutralize-existing-code-span-debt"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=docs/Vi%E1%BB%87c%20%231.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-percent-encoded-source",
+    "source_file": "docs/Việc #1.md"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=task-001; schema=v1 -->  \n\n",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-case-and-trailing-space"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n\n## TASK-002: Tạo mới\n- Phụ trách: TV01\n\n## TASK-003: Thiếu nhãn\n- Phụ trách: TV01\n- Nhãn: missing-label\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "mixed-plan-actions"
+  },
+  {
+    "markdown": "## TASK-012: Kiểm tra tạo issue mẫu\n- Phụ trách: TV01\n\n### Mô tả\nNội dung giả cho lần kiểm tra BOT-012.\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "github-repo-not-found",
+    "repo_status": 404
+  },
+  {
+    "markdown": "## TASK-012: Kiểm tra tạo issue mẫu\n- Phụ trách: TV01\n\n### Mô tả\nNội dung giả cho lần kiểm tra BOT-012.\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "github-repo-invalid-schema",
+    "repo_body": []
+  },
+  {
+    "issues": [
+      {
+        "body": "",
+        "number": 1
+      },
+      {
+        "body": "",
+        "number": 2
+      },
+      {
+        "body": "",
+        "number": 3
+      },
+      {
+        "body": "",
+        "number": 4
+      },
+      {
+        "body": "",
+        "number": 5
+      },
+      {
+        "body": "",
+        "number": 6
+      },
+      {
+        "body": "",
+        "number": 7
+      },
+      {
+        "body": "",
+        "number": 8
+      },
+      {
+        "body": "",
+        "number": 9
+      },
+      {
+        "body": "",
+        "number": 10
+      },
+      {
+        "body": "",
+        "number": 11
+      },
+      {
+        "body": "",
+        "number": 12
+      },
+      {
+        "body": "",
+        "number": 13
+      },
+      {
+        "body": "",
+        "number": 14
+      },
+      {
+        "body": "",
+        "number": 15
+      },
+      {
+        "body": "",
+        "number": 16
+      },
+      {
+        "body": "",
+        "number": 17
+      },
+      {
+        "body": "",
+        "number": 18
+      },
+      {
+        "body": "",
+        "number": 19
+      },
+      {
+        "body": "",
+        "number": 20
+      },
+      {
+        "body": "",
+        "number": 21
+      },
+      {
+        "body": "",
+        "number": 22
+      },
+      {
+        "body": "",
+        "number": 23
+      },
+      {
+        "body": "",
+        "number": 24
+      },
+      {
+        "body": "",
+        "number": 25
+      },
+      {
+        "body": "",
+        "number": 26
+      },
+      {
+        "body": "",
+        "number": 27
+      },
+      {
+        "body": "",
+        "number": 28
+      },
+      {
+        "body": "",
+        "number": 29
+      },
+      {
+        "body": "",
+        "number": 30
+      },
+      {
+        "body": "",
+        "number": 31
+      },
+      {
+        "body": "",
+        "number": 32
+      },
+      {
+        "body": "",
+        "number": 33
+      },
+      {
+        "body": "",
+        "number": 34
+      },
+      {
+        "body": "",
+        "number": 35
+      },
+      {
+        "body": "",
+        "number": 36
+      },
+      {
+        "body": "",
+        "number": 37
+      },
+      {
+        "body": "",
+        "number": 38
+      },
+      {
+        "body": "",
+        "number": 39
+      },
+      {
+        "body": "",
+        "number": 40
+      },
+      {
+        "body": "",
+        "number": 41
+      },
+      {
+        "body": "",
+        "number": 42
+      },
+      {
+        "body": "",
+        "number": 43
+      },
+      {
+        "body": "",
+        "number": 44
+      },
+      {
+        "body": "",
+        "number": 45
+      },
+      {
+        "body": "",
+        "number": 46
+      },
+      {
+        "body": "",
+        "number": 47
+      },
+      {
+        "body": "",
+        "number": 48
+      },
+      {
+        "body": "",
+        "number": 49
+      },
+      {
+        "body": "",
+        "number": 50
+      },
+      {
+        "body": "",
+        "number": 51
+      },
+      {
+        "body": "",
+        "number": 52
+      },
+      {
+        "body": "",
+        "number": 53
+      },
+      {
+        "body": "",
+        "number": 54
+      },
+      {
+        "body": "",
+        "number": 55
+      },
+      {
+        "body": "",
+        "number": 56
+      },
+      {
+        "body": "",
+        "number": 57
+      },
+      {
+        "body": "",
+        "number": 58
+      },
+      {
+        "body": "",
+        "number": 59
+      },
+      {
+        "body": "",
+        "number": 60
+      },
+      {
+        "body": "",
+        "number": 61
+      },
+      {
+        "body": "",
+        "number": 62
+      },
+      {
+        "body": "",
+        "number": 63
+      },
+      {
+        "body": "",
+        "number": 64
+      },
+      {
+        "body": "",
+        "number": 65
+      },
+      {
+        "body": "",
+        "number": 66
+      },
+      {
+        "body": "",
+        "number": 67
+      },
+      {
+        "body": "",
+        "number": 68
+      },
+      {
+        "body": "",
+        "number": 69
+      },
+      {
+        "body": "",
+        "number": 70
+      },
+      {
+        "body": "",
+        "number": 71
+      },
+      {
+        "body": "",
+        "number": 72
+      },
+      {
+        "body": "",
+        "number": 73
+      },
+      {
+        "body": "",
+        "number": 74
+      },
+      {
+        "body": "",
+        "number": 75
+      },
+      {
+        "body": "",
+        "number": 76
+      },
+      {
+        "body": "",
+        "number": 77
+      },
+      {
+        "body": "",
+        "number": 78
+      },
+      {
+        "body": "",
+        "number": 79
+      },
+      {
+        "body": "",
+        "number": 80
+      },
+      {
+        "body": "",
+        "number": 81
+      },
+      {
+        "body": "",
+        "number": 82
+      },
+      {
+        "body": "",
+        "number": 83
+      },
+      {
+        "body": "",
+        "number": 84
+      },
+      {
+        "body": "",
+        "number": 85
+      },
+      {
+        "body": "",
+        "number": 86
+      },
+      {
+        "body": "",
+        "number": 87
+      },
+      {
+        "body": "",
+        "number": 88
+      },
+      {
+        "body": "",
+        "number": 89
+      },
+      {
+        "body": "",
+        "number": 90
+      },
+      {
+        "body": "",
+        "number": 91
+      },
+      {
+        "body": "",
+        "number": 92
+      },
+      {
+        "body": "",
+        "number": 93
+      },
+      {
+        "body": "",
+        "number": 94
+      },
+      {
+        "body": "",
+        "number": 95
+      },
+      {
+        "body": "",
+        "number": 96
+      },
+      {
+        "body": "",
+        "number": 97
+      },
+      {
+        "body": "",
+        "number": 98
+      },
+      {
+        "body": "",
+        "number": 99
+      },
+      {
+        "body": "",
+        "number": 100
+      },
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 101
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-on-second-issue-page"
+  }
+]
