@@ -13,3 +13,5 @@ configs/*.yaml
 /out/
 sandbox/
 audit-*.jsonl
+
+/rust/target/
