@@ -1,13 +1,15 @@
 # Hợp đồng R0 cho bản Rust
 
 Bản đối chiếu dùng mã Python ở commit `2b8a568`. Hai tệp `golden/cases.json` và
-`golden/expected.json` lưu 70 ca theo cùng thứ tự. Tên ca, Markdown, YAML và
+`golden/expected.json` lưu 76 ca theo cùng thứ tự. Tên ca, Markdown, YAML và
 issue giả nằm trong đầu vào. Fixture được rút từ `tests/fixtures/realcheck/tasks.md`,
 các test parser/resolver/planner và backlog §7 đã trích trong
-`docs/IMPLEMENTATION_TASKS.md`. Mỗi ca dùng repo `owner/repo` và nguồn
-`tasks.md`. Issue giả có `number`, `body`, tùy chọn `state` (mặc định
+`docs/IMPLEMENTATION_TASKS.md`. Mỗi ca dùng repo `owner/repo`. Trường tùy chọn `source_file` đặt đường dẫn
+nguồn tương đối, mặc định là `tasks.md`. Issue giả có `number`, `body`, tùy chọn `state` (mặc định
 `open`) và `pull_request` như trong API. Fake cung cấp các login
 `example-dev-1` đến `example-dev-3` và nhãn `backend`, `auth`, `database`.
+Các trường tùy chọn `repo_status` và `repo_body` mô phỏng mã HTTP và JSON
+của endpoint đọc repository. Issue giả được phân trang tối đa 100 hàng mỗi trang.
 
 Đầu ra giữ task đã parse theo thứ tự dòng, diagnostics theo từng giai đoạn
 (`code`, `line`, `level`, `task_id`), nội dung `plan.json` và
@@ -111,7 +113,7 @@ sai khác có chủ ý cần kiểm tra hành vi đích trong bảng.
 ## Số đo cơ sở
 
 ```sh
-UV_CACHE_DIR=/tmp/uvcache UV_OFFLINE=1 UV_NO_SYNC=1 uv run python tools/bench_python.py
+UV_OFFLINE=1 UV_NO_SYNC=1 uv run python tools/bench_python.py
 ```
 
 Máy Intel Core i5-12450HX (12 CPU logic), x86_64, Linux
@@ -128,5 +130,5 @@ tạm. Thời gian tạo fixture và kiểm tra artifact nằm ngoài khoảng �
 | 1000 | 153.862 | 76.342 | 188.631 |
 
 Để sinh lại snapshot, chạy
-`UV_CACHE_DIR=/tmp/uvcache UV_OFFLINE=1 UV_NO_SYNC=1 uv run python tools/make_golden.py`.
+`UV_OFFLINE=1 UV_NO_SYNC=1 uv run python tools/make_golden.py`.
 Test pytest sinh vào thư mục tạm và so byte với `golden/expected.json`.

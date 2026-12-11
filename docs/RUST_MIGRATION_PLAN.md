@@ -1,7 +1,7 @@
 # Kế hoạch chuyển automation-bot sang Rust
 
 Trạng thái: **bản nháp chờ Owner duyệt**. Chưa có dòng Rust nào được viết.
-Quyết định của Owner (2026-12-11): mục tiêu là tốc độ xử lý nhiều task/repo; viết lại theo từng module và giữ bản Python làm chuẩn đối chiếu; chuyển Rust xong mới làm M4.
+Quyết định của Owner: mục tiêu là tốc độ xử lý nhiều task/repo; viết lại theo từng module và giữ bản Python làm chuẩn đối chiếu; chuyển Rust xong mới làm M4.
 
 ## 0. Sự thật cần nhớ
 - Bot chủ yếu **chờ mạng GitHub**. Nút thắt là số request tuần tự, không phải CPU. Rust chỉ nhanh hơn rõ nếu **gọi song song có kiểm soát**; parse và hash là mili giây ở cả hai ngôn ngữ.

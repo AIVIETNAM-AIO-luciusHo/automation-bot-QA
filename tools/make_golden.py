@@ -27,9 +27,11 @@ FAKE_TOKEN = "golden-offline"
 
 
 def run_case(case, workspace: Path) -> dict:
-    (workspace / SOURCE).write_bytes(case["markdown"].encode("utf-8"))
+    source_path = workspace / case.get("source_file", SOURCE)
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    source_path.write_bytes(case["markdown"].encode("utf-8"))
     (workspace / MEMBERS).write_bytes(case["members_yaml"].encode("utf-8"))
-    text, source = load_markdown(SOURCE, workspace)
+    text, source = load_markdown(source_path.relative_to(workspace), workspace)
     parsed = parse_markdown(text, source)
     diagnostics = list(parsed.diagnostics)
     plan = None
@@ -50,7 +52,9 @@ def run_case(case, workspace: Path) -> dict:
                 | ({"pull_request": row["pull_request"]} if "pull_request" in row else {})
                 for row in case.get("issues", [])
             ]
-            fake = FakeGitHub(issues=issues)
+            fake = FakeGitHub(
+                issues=issues, repo_status=case.get("repo_status", 200), repo_body=case.get("repo_body")
+            )
             client = GitHubClient(token=FAKE_TOKEN, transport=httpx.MockTransport(fake))
             try:
                 github_diagnostics = validate_against_github(client, REPO, parsed.tasks, resolved)

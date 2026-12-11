@@ -3665,5 +3665,364 @@
         "title": "Công việc"
       }
     ]
+  },
+  {
+    "diagnostics": [],
+    "name": "marker-percent-encoded-source",
+    "plan": {
+      "items": [
+        {
+          "action": "SKIP",
+          "assignees": [
+            "example-dev-1"
+          ],
+          "body": "## Mô tả\n_(chưa có)_\n\n## Tiêu chí nghiệm thu\n_(chưa có)_\n\n## Phân công\n- Phụ trách: @example-dev-1\n- Phối hợp: _(chưa có)_\n- Ưu tiên: _(chưa có)_\n\n## Nguồn công việc\n- File: `docs/Việc #1.md`\n- Task ID: `TASK-001`\n\n<!-- github-automation-bot: source=docs/Vi%E1%BB%87c%20%231.md; task_id=TASK-001; schema=v1 -->\n",
+          "issue_number": 7,
+          "labels": [],
+          "reasons": [
+            "EXISTS: issue đã có (UPDATE thuộc M4)"
+          ],
+          "task_id": "TASK-001",
+          "title": "Công việc"
+        }
+      ],
+      "plan_sha256": "e26d3b4c31908521fda9647c335eed860a2f8aa9de33cf855b26789554fab8ad",
+      "repo": "owner/repo",
+      "schema_version": "plan-v1",
+      "source_file": "docs/Việc #1.md"
+    },
+    "preview_md": "Repository: owner/repo\nSource: docs/Việc #1.md\nTasks: 1 | CREATE: 0 | UPDATE: 0 | SKIP: 1 | BLOCK: 0\n\nSKIP TASK-001 | Công việc\n  Issue: #7\n  Lý do: EXISTS: issue đã có (UPDATE thuộc M4)\n\nPlan SHA256: e26d3b4c31908521fda9647c335eed860a2f8aa9de33cf855b26789554fab8ad\nWrite actions: DISABLED until approval\n",
+    "status": "OK",
+    "tasks": [
+      {
+        "acceptance_criteria": [],
+        "assignees": [
+          "TV01"
+        ],
+        "collaborators": [],
+        "dependencies": [],
+        "description": "",
+        "epic": "",
+        "github": [],
+        "id": "TASK-001",
+        "labels": [],
+        "priority": null,
+        "source_file": "docs/Việc #1.md",
+        "source_reference": "TASK-001",
+        "title": "Công việc"
+      }
+    ]
+  },
+  {
+    "diagnostics": [],
+    "name": "marker-case-and-trailing-space",
+    "plan": {
+      "items": [
+        {
+          "action": "SKIP",
+          "assignees": [
+            "example-dev-1"
+          ],
+          "body": "## Mô tả\n_(chưa có)_\n\n## Tiêu chí nghiệm thu\n_(chưa có)_\n\n## Phân công\n- Phụ trách: @example-dev-1\n- Phối hợp: _(chưa có)_\n- Ưu tiên: _(chưa có)_\n\n## Nguồn công việc\n- File: `tasks.md`\n- Task ID: `TASK-001`\n\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+          "issue_number": 7,
+          "labels": [],
+          "reasons": [
+            "EXISTS: issue đã có (UPDATE thuộc M4)"
+          ],
+          "task_id": "TASK-001",
+          "title": "Công việc"
+        }
+      ],
+      "plan_sha256": "7d916ba71514c0f5e6001cd4a8db8b74ca925a672eeecf8bf0d019e4b155f8f7",
+      "repo": "owner/repo",
+      "schema_version": "plan-v1",
+      "source_file": "tasks.md"
+    },
+    "preview_md": "Repository: owner/repo\nSource: tasks.md\nTasks: 1 | CREATE: 0 | UPDATE: 0 | SKIP: 1 | BLOCK: 0\n\nSKIP TASK-001 | Công việc\n  Issue: #7\n  Lý do: EXISTS: issue đã có (UPDATE thuộc M4)\n\nPlan SHA256: 7d916ba71514c0f5e6001cd4a8db8b74ca925a672eeecf8bf0d019e4b155f8f7\nWrite actions: DISABLED until approval\n",
+    "status": "OK",
+    "tasks": [
+      {
+        "acceptance_criteria": [],
+        "assignees": [
+          "TV01"
+        ],
+        "collaborators": [],
+        "dependencies": [],
+        "description": "",
+        "epic": "",
+        "github": [],
+        "id": "TASK-001",
+        "labels": [],
+        "priority": null,
+        "source_file": "tasks.md",
+        "source_reference": "TASK-001",
+        "title": "Công việc"
+      }
+    ]
+  },
+  {
+    "diagnostics": [
+      {
+        "code": "LABEL_MISSING",
+        "level": "error",
+        "line": null,
+        "task_id": "TASK-003"
+      }
+    ],
+    "name": "mixed-plan-actions",
+    "plan": {
+      "items": [
+        {
+          "action": "SKIP",
+          "assignees": [
+            "example-dev-1"
+          ],
+          "body": "## Mô tả\n_(chưa có)_\n\n## Tiêu chí nghiệm thu\n_(chưa có)_\n\n## Phân công\n- Phụ trách: @example-dev-1\n- Phối hợp: _(chưa có)_\n- Ưu tiên: _(chưa có)_\n\n## Nguồn công việc\n- File: `tasks.md`\n- Task ID: `TASK-001`\n\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+          "issue_number": 7,
+          "labels": [],
+          "reasons": [
+            "EXISTS: issue đã có (UPDATE thuộc M4)"
+          ],
+          "task_id": "TASK-001",
+          "title": "Công việc"
+        },
+        {
+          "action": "CREATE",
+          "assignees": [
+            "example-dev-1"
+          ],
+          "body": "## Mô tả\n_(chưa có)_\n\n## Tiêu chí nghiệm thu\n_(chưa có)_\n\n## Phân công\n- Phụ trách: @example-dev-1\n- Phối hợp: _(chưa có)_\n- Ưu tiên: _(chưa có)_\n\n## Nguồn công việc\n- File: `tasks.md`\n- Task ID: `TASK-002`\n\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-002; schema=v1 -->\n",
+          "issue_number": null,
+          "labels": [],
+          "reasons": [],
+          "task_id": "TASK-002",
+          "title": "Tạo mới"
+        },
+        {
+          "action": "BLOCK",
+          "assignees": [],
+          "body": "",
+          "issue_number": null,
+          "labels": [],
+          "reasons": [
+            "LABEL_MISSING: TASK-003: label 'missing-label' không tồn tại trong 'owner/repo'."
+          ],
+          "task_id": "TASK-003",
+          "title": "Thiếu nhãn"
+        }
+      ],
+      "plan_sha256": "2f5d2b0598da0344410a3abee9259e33c3b7b9fc4703018351c15eb7350092f6",
+      "repo": "owner/repo",
+      "schema_version": "plan-v1",
+      "source_file": "tasks.md"
+    },
+    "preview_md": "Repository: owner/repo\nSource: tasks.md\nTasks: 3 | CREATE: 1 | UPDATE: 0 | SKIP: 1 | BLOCK: 1\n\nSKIP TASK-001 | Công việc\n  Issue: #7\n  Lý do: EXISTS: issue đã có (UPDATE thuộc M4)\n\nCREATE TASK-002 | Tạo mới\n  Assignees: example-dev-1\n  Labels: -\n\nBLOCK TASK-003 | Thiếu nhãn\n  Lý do: LABEL_MISSING: TASK-003: label 'missing-label' không tồn tại trong 'owner/repo'.\n\nPlan SHA256: 2f5d2b0598da0344410a3abee9259e33c3b7b9fc4703018351c15eb7350092f6\nWrite actions: DISABLED until approval\n",
+    "status": "BLOCK",
+    "tasks": [
+      {
+        "acceptance_criteria": [],
+        "assignees": [
+          "TV01"
+        ],
+        "collaborators": [],
+        "dependencies": [],
+        "description": "",
+        "epic": "",
+        "github": [],
+        "id": "TASK-001",
+        "labels": [],
+        "priority": null,
+        "source_file": "tasks.md",
+        "source_reference": "TASK-001",
+        "title": "Công việc"
+      },
+      {
+        "acceptance_criteria": [],
+        "assignees": [
+          "TV01"
+        ],
+        "collaborators": [],
+        "dependencies": [],
+        "description": "",
+        "epic": "",
+        "github": [],
+        "id": "TASK-002",
+        "labels": [],
+        "priority": null,
+        "source_file": "tasks.md",
+        "source_reference": "TASK-002",
+        "title": "Tạo mới"
+      },
+      {
+        "acceptance_criteria": [],
+        "assignees": [
+          "TV01"
+        ],
+        "collaborators": [],
+        "dependencies": [],
+        "description": "",
+        "epic": "",
+        "github": [],
+        "id": "TASK-003",
+        "labels": [
+          "missing-label"
+        ],
+        "priority": null,
+        "source_file": "tasks.md",
+        "source_reference": "TASK-003",
+        "title": "Thiếu nhãn"
+      }
+    ]
+  },
+  {
+    "diagnostics": [
+      {
+        "code": "REPO_NOT_FOUND",
+        "level": "error",
+        "line": null,
+        "task_id": null
+      }
+    ],
+    "name": "github-repo-not-found",
+    "plan": {
+      "items": [
+        {
+          "action": "BLOCK",
+          "assignees": [],
+          "body": "",
+          "issue_number": null,
+          "labels": [],
+          "reasons": [
+            "REPO_NOT_FOUND"
+          ],
+          "task_id": "TASK-012",
+          "title": "Kiểm tra tạo issue mẫu"
+        }
+      ],
+      "plan_sha256": "6c535ecd31c28fd533457d0def817707aaa94b0fd4dd0ec8035b2ee8feaf0394",
+      "repo": "owner/repo",
+      "schema_version": "plan-v1",
+      "source_file": "tasks.md"
+    },
+    "preview_md": "Repository: owner/repo\nSource: tasks.md\nTasks: 1 | CREATE: 0 | UPDATE: 0 | SKIP: 0 | BLOCK: 1\n\nBLOCK TASK-012 | Kiểm tra tạo issue mẫu\n  Lý do: REPO_NOT_FOUND\n\nPlan SHA256: 6c535ecd31c28fd533457d0def817707aaa94b0fd4dd0ec8035b2ee8feaf0394\nWrite actions: DISABLED until approval\n",
+    "status": "BLOCK",
+    "tasks": [
+      {
+        "acceptance_criteria": [],
+        "assignees": [
+          "TV01"
+        ],
+        "collaborators": [],
+        "dependencies": [],
+        "description": "Nội dung giả cho lần kiểm tra BOT-012.",
+        "epic": "",
+        "github": [],
+        "id": "TASK-012",
+        "labels": [],
+        "priority": null,
+        "source_file": "tasks.md",
+        "source_reference": "TASK-012",
+        "title": "Kiểm tra tạo issue mẫu"
+      }
+    ]
+  },
+  {
+    "diagnostics": [
+      {
+        "code": "BAD_RESPONSE",
+        "level": "error",
+        "line": null,
+        "task_id": null
+      }
+    ],
+    "name": "github-repo-invalid-schema",
+    "plan": {
+      "items": [
+        {
+          "action": "BLOCK",
+          "assignees": [],
+          "body": "",
+          "issue_number": null,
+          "labels": [],
+          "reasons": [
+            "BAD_RESPONSE"
+          ],
+          "task_id": "TASK-012",
+          "title": "Kiểm tra tạo issue mẫu"
+        }
+      ],
+      "plan_sha256": "d1562a53107355988898e0d6e61a9ae929bc40576b680d588301785dee48d97b",
+      "repo": "owner/repo",
+      "schema_version": "plan-v1",
+      "source_file": "tasks.md"
+    },
+    "preview_md": "Repository: owner/repo\nSource: tasks.md\nTasks: 1 | CREATE: 0 | UPDATE: 0 | SKIP: 0 | BLOCK: 1\n\nBLOCK TASK-012 | Kiểm tra tạo issue mẫu\n  Lý do: BAD_RESPONSE\n\nPlan SHA256: d1562a53107355988898e0d6e61a9ae929bc40576b680d588301785dee48d97b\nWrite actions: DISABLED until approval\n",
+    "status": "BLOCK",
+    "tasks": [
+      {
+        "acceptance_criteria": [],
+        "assignees": [
+          "TV01"
+        ],
+        "collaborators": [],
+        "dependencies": [],
+        "description": "Nội dung giả cho lần kiểm tra BOT-012.",
+        "epic": "",
+        "github": [],
+        "id": "TASK-012",
+        "labels": [],
+        "priority": null,
+        "source_file": "tasks.md",
+        "source_reference": "TASK-012",
+        "title": "Kiểm tra tạo issue mẫu"
+      }
+    ]
+  },
+  {
+    "diagnostics": [],
+    "name": "marker-on-second-issue-page",
+    "plan": {
+      "items": [
+        {
+          "action": "SKIP",
+          "assignees": [
+            "example-dev-1"
+          ],
+          "body": "## Mô tả\n_(chưa có)_\n\n## Tiêu chí nghiệm thu\n_(chưa có)_\n\n## Phân công\n- Phụ trách: @example-dev-1\n- Phối hợp: _(chưa có)_\n- Ưu tiên: _(chưa có)_\n\n## Nguồn công việc\n- File: `tasks.md`\n- Task ID: `TASK-001`\n\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+          "issue_number": 101,
+          "labels": [],
+          "reasons": [
+            "EXISTS: issue đã có (UPDATE thuộc M4)"
+          ],
+          "task_id": "TASK-001",
+          "title": "Công việc"
+        }
+      ],
+      "plan_sha256": "bc9109313691f56578f51911385890dcac57438cb25f89dc2292363e5c99f225",
+      "repo": "owner/repo",
+      "schema_version": "plan-v1",
+      "source_file": "tasks.md"
+    },
+    "preview_md": "Repository: owner/repo\nSource: tasks.md\nTasks: 1 | CREATE: 0 | UPDATE: 0 | SKIP: 1 | BLOCK: 0\n\nSKIP TASK-001 | Công việc\n  Issue: #101\n  Lý do: EXISTS: issue đã có (UPDATE thuộc M4)\n\nPlan SHA256: bc9109313691f56578f51911385890dcac57438cb25f89dc2292363e5c99f225\nWrite actions: DISABLED until approval\n",
+    "status": "OK",
+    "tasks": [
+      {
+        "acceptance_criteria": [],
+        "assignees": [
+          "TV01"
+        ],
+        "collaborators": [],
+        "dependencies": [],
+        "description": "",
+        "epic": "",
+        "github": [],
+        "id": "TASK-001",
+        "labels": [],
+        "priority": null,
+        "source_file": "tasks.md",
+        "source_reference": "TASK-001",
+        "title": "Công việc"
+      }
+    ]
   }
 ]

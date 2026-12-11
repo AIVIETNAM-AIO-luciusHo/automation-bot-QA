@@ -412,5 +412,462 @@
     "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n### Mô tả\n`@alice #1 https://example.invalid`\n",
     "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
     "name": "neutralize-existing-code-span-debt"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=docs/Vi%E1%BB%87c%20%231.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-percent-encoded-source",
+    "source_file": "docs/Việc #1.md"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=task-001; schema=v1 -->  \n\n",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-case-and-trailing-space"
+  },
+  {
+    "issues": [
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 7
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n\n## TASK-002: Tạo mới\n- Phụ trách: TV01\n\n## TASK-003: Thiếu nhãn\n- Phụ trách: TV01\n- Nhãn: missing-label\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "mixed-plan-actions"
+  },
+  {
+    "markdown": "## TASK-012: Kiểm tra tạo issue mẫu\n- Phụ trách: TV01\n\n### Mô tả\nNội dung giả cho lần kiểm tra BOT-012.\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "github-repo-not-found",
+    "repo_status": 404
+  },
+  {
+    "markdown": "## TASK-012: Kiểm tra tạo issue mẫu\n- Phụ trách: TV01\n\n### Mô tả\nNội dung giả cho lần kiểm tra BOT-012.\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "github-repo-invalid-schema",
+    "repo_body": []
+  },
+  {
+    "issues": [
+      {
+        "body": "",
+        "number": 1
+      },
+      {
+        "body": "",
+        "number": 2
+      },
+      {
+        "body": "",
+        "number": 3
+      },
+      {
+        "body": "",
+        "number": 4
+      },
+      {
+        "body": "",
+        "number": 5
+      },
+      {
+        "body": "",
+        "number": 6
+      },
+      {
+        "body": "",
+        "number": 7
+      },
+      {
+        "body": "",
+        "number": 8
+      },
+      {
+        "body": "",
+        "number": 9
+      },
+      {
+        "body": "",
+        "number": 10
+      },
+      {
+        "body": "",
+        "number": 11
+      },
+      {
+        "body": "",
+        "number": 12
+      },
+      {
+        "body": "",
+        "number": 13
+      },
+      {
+        "body": "",
+        "number": 14
+      },
+      {
+        "body": "",
+        "number": 15
+      },
+      {
+        "body": "",
+        "number": 16
+      },
+      {
+        "body": "",
+        "number": 17
+      },
+      {
+        "body": "",
+        "number": 18
+      },
+      {
+        "body": "",
+        "number": 19
+      },
+      {
+        "body": "",
+        "number": 20
+      },
+      {
+        "body": "",
+        "number": 21
+      },
+      {
+        "body": "",
+        "number": 22
+      },
+      {
+        "body": "",
+        "number": 23
+      },
+      {
+        "body": "",
+        "number": 24
+      },
+      {
+        "body": "",
+        "number": 25
+      },
+      {
+        "body": "",
+        "number": 26
+      },
+      {
+        "body": "",
+        "number": 27
+      },
+      {
+        "body": "",
+        "number": 28
+      },
+      {
+        "body": "",
+        "number": 29
+      },
+      {
+        "body": "",
+        "number": 30
+      },
+      {
+        "body": "",
+        "number": 31
+      },
+      {
+        "body": "",
+        "number": 32
+      },
+      {
+        "body": "",
+        "number": 33
+      },
+      {
+        "body": "",
+        "number": 34
+      },
+      {
+        "body": "",
+        "number": 35
+      },
+      {
+        "body": "",
+        "number": 36
+      },
+      {
+        "body": "",
+        "number": 37
+      },
+      {
+        "body": "",
+        "number": 38
+      },
+      {
+        "body": "",
+        "number": 39
+      },
+      {
+        "body": "",
+        "number": 40
+      },
+      {
+        "body": "",
+        "number": 41
+      },
+      {
+        "body": "",
+        "number": 42
+      },
+      {
+        "body": "",
+        "number": 43
+      },
+      {
+        "body": "",
+        "number": 44
+      },
+      {
+        "body": "",
+        "number": 45
+      },
+      {
+        "body": "",
+        "number": 46
+      },
+      {
+        "body": "",
+        "number": 47
+      },
+      {
+        "body": "",
+        "number": 48
+      },
+      {
+        "body": "",
+        "number": 49
+      },
+      {
+        "body": "",
+        "number": 50
+      },
+      {
+        "body": "",
+        "number": 51
+      },
+      {
+        "body": "",
+        "number": 52
+      },
+      {
+        "body": "",
+        "number": 53
+      },
+      {
+        "body": "",
+        "number": 54
+      },
+      {
+        "body": "",
+        "number": 55
+      },
+      {
+        "body": "",
+        "number": 56
+      },
+      {
+        "body": "",
+        "number": 57
+      },
+      {
+        "body": "",
+        "number": 58
+      },
+      {
+        "body": "",
+        "number": 59
+      },
+      {
+        "body": "",
+        "number": 60
+      },
+      {
+        "body": "",
+        "number": 61
+      },
+      {
+        "body": "",
+        "number": 62
+      },
+      {
+        "body": "",
+        "number": 63
+      },
+      {
+        "body": "",
+        "number": 64
+      },
+      {
+        "body": "",
+        "number": 65
+      },
+      {
+        "body": "",
+        "number": 66
+      },
+      {
+        "body": "",
+        "number": 67
+      },
+      {
+        "body": "",
+        "number": 68
+      },
+      {
+        "body": "",
+        "number": 69
+      },
+      {
+        "body": "",
+        "number": 70
+      },
+      {
+        "body": "",
+        "number": 71
+      },
+      {
+        "body": "",
+        "number": 72
+      },
+      {
+        "body": "",
+        "number": 73
+      },
+      {
+        "body": "",
+        "number": 74
+      },
+      {
+        "body": "",
+        "number": 75
+      },
+      {
+        "body": "",
+        "number": 76
+      },
+      {
+        "body": "",
+        "number": 77
+      },
+      {
+        "body": "",
+        "number": 78
+      },
+      {
+        "body": "",
+        "number": 79
+      },
+      {
+        "body": "",
+        "number": 80
+      },
+      {
+        "body": "",
+        "number": 81
+      },
+      {
+        "body": "",
+        "number": 82
+      },
+      {
+        "body": "",
+        "number": 83
+      },
+      {
+        "body": "",
+        "number": 84
+      },
+      {
+        "body": "",
+        "number": 85
+      },
+      {
+        "body": "",
+        "number": 86
+      },
+      {
+        "body": "",
+        "number": 87
+      },
+      {
+        "body": "",
+        "number": 88
+      },
+      {
+        "body": "",
+        "number": 89
+      },
+      {
+        "body": "",
+        "number": 90
+      },
+      {
+        "body": "",
+        "number": 91
+      },
+      {
+        "body": "",
+        "number": 92
+      },
+      {
+        "body": "",
+        "number": 93
+      },
+      {
+        "body": "",
+        "number": 94
+      },
+      {
+        "body": "",
+        "number": 95
+      },
+      {
+        "body": "",
+        "number": 96
+      },
+      {
+        "body": "",
+        "number": 97
+      },
+      {
+        "body": "",
+        "number": 98
+      },
+      {
+        "body": "",
+        "number": 99
+      },
+      {
+        "body": "",
+        "number": 100
+      },
+      {
+        "body": "Nội dung\n<!-- github-automation-bot: source=tasks.md; task_id=TASK-001; schema=v1 -->\n",
+        "number": 101
+      }
+    ],
+    "markdown": "## TASK-001: Công việc\n- Phụ trách: TV01\n",
+    "members_yaml": "members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1, aliases: [An]}\n  TV02: {display_name: Trần Bình, github: example-dev-2, aliases: [Bình]}\n  TV03: {display_name: Lê Chi, github: example-dev-3}\n",
+    "name": "marker-on-second-issue-page"
   }
 ]
