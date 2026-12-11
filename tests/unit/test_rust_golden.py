@@ -24,10 +24,10 @@ def test_python_output_matches_rust_golden(tmp_path: Path) -> None:
     "relative_path",
     [
         "docs/RUST_CONTRACT.md",
-        "docs/RUST_MIGRATION_PLAN.md",
-        "docs/automation-upgrade/GAP_ANALYSIS.md",
         "golden/cases.json",
         "golden/expected.json",
+        "tools/bench_python.py",
+        "tools/make_golden.py",
     ],
 )
 def test_r0_artifacts_omit_local_paths_and_calendar_dates(relative_path: str) -> None:
