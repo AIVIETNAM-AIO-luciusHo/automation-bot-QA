@@ -6,25 +6,6 @@ const CASES: &str = include_str!("../../../../golden/cases.json");
 const EXPECTED: &str = include_str!("../../../../golden/expected.json");
 const ALLOWLIST: &str = include_str!("heading_allowlist.json");
 
-// Các ca có bảng hoạt động hoặc backlog thuộc R2b. Bảng ẩn trong comment
-// vẫn thuộc R2a vì chỉ cần kiểm tra cảnh báo của bộ quét.
-const R2B: &[&str] = &[
-    "table-vietnamese-assignments",
-    "table-inline-code-pipe",
-    "table-escaped-pipe",
-    "table-multibacktick-span-debt",
-    "table-nfd-header",
-    "backlog-section-7",
-    "mixed-formats-errors",
-    "table_without_separator",
-    "separator_single_dash_aligned",
-    "separator_two_dashes",
-    "table_without_leading_pipe",
-    "blank_line_splits_table",
-    "orphan_row_different_width",
-    "orphan_row_single_cell",
-];
-
 fn parse_case(case: &Value) -> (Vec<Task>, Vec<Diagnostic>) {
     parse_markdown(
         case["markdown"].as_str().unwrap(),
@@ -40,22 +21,17 @@ fn snapshot(diagnostics: &[Diagnostic]) -> Vec<Value> {
 }
 
 #[test]
-fn heading_golden() {
+fn parse_golden() {
     let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
     let expected: Vec<Value> = serde_json::from_str(EXPECTED).unwrap();
     let allowlist: BTreeMap<String, String> = serde_json::from_str(ALLOWLIST).unwrap();
     assert_eq!(cases.len(), expected.len());
 
     let mut matched = 0;
-    let mut skipped = Vec::new();
     let mut intentional = 0;
     for (case, expected) in cases.iter().zip(expected) {
         assert_eq!(case["name"], expected["name"]);
         let name = case["name"].as_str().unwrap();
-        if R2B.contains(&name) {
-            skipped.push(name);
-            continue;
-        }
         if allowlist.contains_key(name) {
             intentional += 1;
             continue;
@@ -70,6 +46,7 @@ fn heading_golden() {
                 !matches!(
                     d["code"].as_str().unwrap(),
                     "MEMBERS_ERROR"
+                        | "NO_ASSIGNEE"
                         | "UNKNOWN_MEMBER"
                         | "UNKNOWN_LOGIN"
                         | "INVALID_LOGIN"
@@ -91,11 +68,7 @@ fn heading_golden() {
         matched += 1;
     }
     assert_eq!(intentional, allowlist.len());
-    assert_eq!(skipped.len(), R2B.len());
-    println!(
-        "{matched} ca khớp, {intentional} ca allowlist, {} ca R2b bỏ qua",
-        skipped.len()
-    );
+    println!("{matched} ca khớp, {intentional} ca allowlist, 0 ca bỏ qua");
 }
 
 fn positions(diagnostics: &[Diagnostic]) -> Vec<(&str, Option<usize>)> {
@@ -129,6 +102,13 @@ fn allowlisted_cases_follow_rust_contract() {
                 vec![("UNCLOSED_COMMENT", Some(3)), ("COMMENTED_TASK", Some(3))],
             ),
             "fence-four-space-indent-debt" => (&["TASK-001", "TASK-002"][..], "", vec![]),
+            "table-multibacktick-span-debt" => {
+                assert_eq!(tasks[0].title, "DB ``a|b``");
+                assert_eq!(tasks[0].assignees, ["TV01"]);
+                assert_eq!(tasks[0].labels, ["backend"]);
+                assert_eq!(tasks[0].acceptance_criteria, ["x"]);
+                (&["T01"][..], "", vec![])
+            }
             "tilde-separated-heading-debt" => {
                 (&["TASK-001"][..], "", vec![("MALFORMED_ID", Some(3))])
             }
@@ -310,4 +290,77 @@ fn fence_can_open_after_a_multiline_comment_closes() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let ids: Vec<_> = tasks.iter().map(|task| task.id.as_str()).collect();
     assert_eq!(ids, ["TASK-001", "TASK-003"]);
+}
+
+#[test]
+fn heading_after_comment_cannot_consume_backticks_in_the_next_comment() {
+    for prefix in ["<!-- ghi chú -->", "<!-- ghi chú\nnhiều dòng\n-->"] {
+        let heading_line = prefix.lines().count();
+        for (suffix, unclosed) in [
+            ("<!-- `\n## TASK-2: Phải ẩn", true),
+            ("<!-- - Owner: ` -->", false),
+        ] {
+            let input = format!("{prefix}## TASK-1: Tiêu đề `\n{suffix}");
+            let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+            assert_eq!(tasks.len(), 1, "{input}");
+            assert_eq!(tasks[0].id, "TASK-1");
+            assert_eq!(tasks[0].title, "Tiêu đề `");
+            let comment_line = Some(heading_line + 1);
+            let mut expected = Vec::new();
+            if unclosed {
+                expected.push(("UNCLOSED_COMMENT", comment_line));
+            }
+            expected.push(("COMMENTED_TASK", comment_line));
+            assert_eq!(positions(&diagnostics), expected, "{input}");
+        }
+    }
+}
+
+#[test]
+fn tables_use_visible_rows_and_report_skipped_columns() {
+    let input = r#"<!--
+| ID | Công việc |
+|---|---|
+| T01 | Ẩn trong comment |
+-->
+```md
+| ID | Công việc |
+|---|---|
+| T02 | Ẩn trong fence |
+```
+| ID | Công việc | Mô tả | Owner | Deliverable | Trạng thái | Cột lạ | Assignee |
+|---|---|---|---|---|---|---|---|
+| T03 | Hiện | A <BR/> B ``<br> a|b`` | | x<br/>y | Mới | Bỏ | Bỏ |
+| T04 | | | | | | | |
+| T05 | Thiếu ô |
+
+## TASK-6: Hiện
+
+| ID | Công việc |
+|---|---|
+| task-6 | Trùng |
+"#;
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert_eq!(
+        tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["T03", "TASK-6"]
+    );
+    let task = &tasks[0];
+    assert_eq!(task.description, "A \n B ``<br> a|b``");
+    assert!(task.assignees.is_empty());
+    assert_eq!(task.acceptance_criteria, ["x", "y"]);
+    assert_eq!(
+        positions(&diagnostics),
+        [
+            ("COMMENTED_TASK", Some(1)),
+            ("UNKNOWN_COLUMN", Some(11)),
+            ("INVALID_TASK", Some(14)),
+            ("ROW_MISMATCH", Some(15)),
+            ("DUPLICATE_ID", Some(21)),
+        ]
+    );
+    let warning = diagnostics[1].message.as_deref().unwrap();
+    for name in ["Trạng thái", "Cột lạ", "Assignee"] {
+        assert!(warning.contains(name), "{warning}");
+    }
 }

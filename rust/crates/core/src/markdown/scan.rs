@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use super::{comment_task_data, diagnostic, heading};
 use crate::{Diagnostic, Level};
 
+#[derive(Clone)]
 pub(super) struct Line {
     pub number: usize,
     pub text: String,
@@ -95,14 +96,7 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
     let mut block_ends = vec![rows.len(); rows.len()];
     let mut block_end = rows.len();
     for (row, line) in rows.iter().enumerate().rev() {
-        block_ends[row] = if indent(line)
-            .and_then(heading)
-            .is_some_and(|(_, spaced, _)| spaced)
-        {
-            row + 1
-        } else {
-            block_end
-        };
+        block_ends[row] = block_end;
         if paragraph_boundary(line) {
             block_end = row;
         }
@@ -153,7 +147,6 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
         let mut at = 0;
         let mut removed_comment = false;
         let last_comment_end = raw.rfind("-->");
-        let first_token = raw.len() - raw.trim_start().len();
         while at < raw.len() || comment.is_some() {
             if let Some((start, has_task)) = &mut comment {
                 removed_comment = true;
@@ -186,7 +179,8 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
                 inline_end = None;
             } else if raw[at..].starts_with("<!--")
                 && !escaped(raw, at)
-                && (at == first_token || last_comment_end.is_some_and(|end| end >= at + 4))
+                && (line.syntax.trim().is_empty()
+                    || last_comment_end.is_some_and(|end| end >= at + 4))
             {
                 comment = Some((number, false));
                 at += 4;
@@ -200,7 +194,13 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
                 if let Some(runs) = ticks.get(&length) {
                     let next = runs.partition_point(|&pos| pos < (row, at + length));
                     if let Some(&(end_row, end_at)) = runs.get(next) {
-                        if end_row < block_ends[row] {
+                        // A comment may have exposed an ATX heading on this line.
+                        let in_heading = indent(&line.syntax).is_some_and(|prefix| {
+                            let body = prefix.trim_start_matches('#');
+                            (1..=6).contains(&(prefix.len() - body.len()))
+                                && body.starts_with(char::is_whitespace)
+                        });
+                        if end_row == row || (!in_heading && end_row < block_ends[row]) {
                             inline_end = Some((end_row, end_at + length));
                             continue;
                         }
