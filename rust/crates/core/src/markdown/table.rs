@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::{
-    collect_section, decimal, diagnostic, field, list, replace_breaks, scan::Line, Section,
+    collect_section, decimal, diagnostic, field, list_items, replace_breaks, scan::Line, Section,
 };
 use crate::{Diagnostic, Level, Task};
 
@@ -131,7 +131,20 @@ pub(super) fn parse(
                 match key {
                     "id" | "title" | "status" => (),
                     "acceptance" => {
-                        section.acceptance = list(&replace_breaks(text, syntax).replace("\\|", "|"))
+                        let text = replace_breaks(text, syntax);
+                        let syntax = replace_breaks(syntax, syntax);
+                        let mut start = 0;
+                        let parts: Vec<_> = syntax
+                            .match_indices([',', ';', '\n'])
+                            .map(|(end, _)| end)
+                            .chain(std::iter::once(text.len()))
+                            .map(|end| {
+                                let part = text[start..end].replace("\\|", "|");
+                                start = end + 1;
+                                part
+                            })
+                            .collect();
+                        section.acceptance = list_items(parts.iter().map(String::as_str));
                     }
                     "priority" | "epic" => {
                         section.fields.insert(key, text.replace("\\|", "|"));

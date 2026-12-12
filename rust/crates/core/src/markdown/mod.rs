@@ -165,8 +165,12 @@ fn replace_breaks(mut text: &str, mut syntax: &str) -> String {
 }
 
 fn list(text: &str) -> Vec<String> {
+    list_items(text.split([',', ';', '\n']))
+}
+
+fn list_items<'a>(parts: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut seen = HashSet::new();
-    text.split([',', ';', '\n'])
+    parts
         .map(str::trim)
         .filter(|part| !part.is_empty() && seen.insert(*part))
         .map(str::to_owned)

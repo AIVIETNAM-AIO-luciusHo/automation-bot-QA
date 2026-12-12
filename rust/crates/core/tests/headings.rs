@@ -317,6 +317,19 @@ fn heading_after_comment_cannot_consume_backticks_in_the_next_comment() {
 }
 
 #[test]
+fn table_deliverable_keeps_list_separators_inside_code_spans() {
+    let input = "| ID | Công việc | Deliverable |\n\
+                 |---|---|---|\n\
+                 | T01 | A | ``a,b<br>c|d``<br>x |\n\
+                 | T02 | B | một,`β;γ,δ`;hai<br>một |";
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0].acceptance_criteria, ["``a,b<br>c|d``", "x"]);
+    assert_eq!(tasks[1].acceptance_criteria, ["một", "`β;γ,δ`", "hai"]);
+}
+
+#[test]
 fn tables_use_visible_rows_and_report_skipped_columns() {
     let input = r#"<!--
 | ID | Công việc |
