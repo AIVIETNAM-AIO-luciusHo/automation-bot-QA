@@ -164,13 +164,11 @@ fn replace_breaks(mut text: &str, mut syntax: &str) -> String {
     result
 }
 
-fn list(text: &str) -> Vec<String> {
-    list_items(text.split([',', ';', '\n']))
-}
-
-fn list_items<'a>(parts: impl Iterator<Item = &'a str>) -> Vec<String> {
+fn list(text: &str, syntax: &str) -> Vec<String> {
+    let text = replace_breaks(text, syntax);
+    let syntax = replace_breaks(syntax, syntax);
     let mut seen = HashSet::new();
-    parts
+    scan::split_visible(&text, &syntax, |c| matches!(c, ',' | ';' | '\n'))
         .map(str::trim)
         .filter(|part| !part.is_empty() && seen.insert(*part))
         .map(str::to_owned)
@@ -191,7 +189,7 @@ struct Section {
     id: String,
     title: String,
     line: usize,
-    fields: HashMap<&'static str, String>,
+    fields: HashMap<&'static str, (String, String)>,
     description: Vec<scan::Line>,
     acceptance: Vec<String>,
     mode: Mode,
@@ -199,12 +197,21 @@ struct Section {
 
 impl Section {
     fn finish(self, source_file: &str, diagnostics: &mut Vec<Diagnostic>) -> Option<Task> {
-        let get = |key| self.fields.get(key).map_or("", String::as_str);
-        let priority = match fold(get("priority")).as_str() {
+        let get = |key| {
+            self.fields
+                .get(key)
+                .map_or(("", ""), |(text, syntax)| (text.as_str(), syntax.as_str()))
+        };
+        let get_list = |key| {
+            let (text, syntax) = get(key);
+            list(text, syntax)
+        };
+        let (priority, _) = get("priority");
+        let priority = match fold(priority).as_str() {
             "high" | "cao" | "p0" => Some(Priority::High),
             "medium" | "trung binh" | "p1" => Some(Priority::Medium),
             "low" | "thap" | "p2" => Some(Priority::Low),
-            "" if get("priority").trim().is_empty() => None,
+            "" if priority.trim().is_empty() => None,
             _ => {
                 diagnostics.push(diagnostic(
                     "UNKNOWN_PRIORITY",
@@ -214,7 +221,11 @@ impl Section {
                 None
             }
         };
-        let epic = get("epic").split_whitespace().collect::<Vec<_>>().join(" ");
+        let (epic, syntax) = get("epic");
+        let epic = scan::split_visible(epic, syntax, char::is_whitespace)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         if self.id.chars().count() > 64
             || self.title.is_empty()
             || self.title.chars().count() > 256
@@ -230,21 +241,22 @@ impl Section {
             .unzip();
         Some(Task {
             acceptance_criteria: self.acceptance,
-            assignees: list(get("assignees")),
-            collaborators: list(get("collaborators")),
-            dependencies: list(get("depends"))
+            assignees: get_list("assignees"),
+            collaborators: get_list("collaborators"),
+            dependencies: get_list("depends")
                 .into_iter()
                 .filter(|d| !matches!(d.as_str(), "-" | "–" | "—"))
                 .collect(),
             description: if description.is_empty() {
-                get("description").trim().to_owned()
+                let (text, syntax) = get("description");
+                replace_breaks(text, syntax).trim().to_owned()
             } else {
                 replace_breaks(&description.join("\n"), &syntax.join("\n"))
                     .trim()
                     .to_owned()
             },
             epic,
-            github: list(get("github"))
+            github: get_list("github")
                 .into_iter()
                 .map(|login| match login.strip_prefix('@') {
                     Some(name) => name.to_owned(),
@@ -253,7 +265,7 @@ impl Section {
                 .collect(),
             source_reference: self.id.clone(),
             id: self.id,
-            labels: list(get("labels")),
+            labels: get_list("labels"),
             priority,
             source_file: source_file.to_owned(),
             title: self.title,
@@ -349,12 +361,13 @@ pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnost
                             | "epic" | "depends"),
                         ) => {
                             let start = offset + body.len() - value.len();
-                            let text = &line.text[start..];
-                            let value = match key {
-                                "priority" | "epic" => text.trim().to_owned(),
-                                _ => replace_breaks(text, &line.syntax[start..]),
-                            };
-                            section.fields.insert(key, value);
+                            section.fields.insert(
+                                key,
+                                (
+                                    line.text[start..].to_owned(),
+                                    line.syntax[start..].to_owned(),
+                                ),
+                            );
                         }
                         Some(_) => (),
                         None => {

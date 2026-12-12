@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use super::{
-    collect_section, decimal, diagnostic, field, list_items, replace_breaks, scan::Line, Section,
+    collect_section, decimal, diagnostic, field, list,
+    scan::{unescape_pipes, Line},
+    Section,
 };
 use crate::{Diagnostic, Level, Task};
 
@@ -120,40 +122,24 @@ pub(super) fn parse(
                 diagnostics.push(diagnostic(code, Level::Error, line));
                 continue;
             }
+            let (title, syntax) = cells[title_col];
             let mut section = Section {
                 id: id.to_owned(),
-                title: cells[title_col].0.trim().replace("\\|", "|"),
+                title: unescape_pipes(title, syntax).trim().to_owned(),
                 line: row.number,
                 ..Section::default()
             };
             for (&key, &index) in &columns {
                 let (text, syntax) = cells[index];
-                match key {
-                    "id" | "title" | "status" => (),
-                    "acceptance" => {
-                        let text = replace_breaks(text, syntax);
-                        let syntax = replace_breaks(syntax, syntax);
-                        let mut start = 0;
-                        let parts: Vec<_> = syntax
-                            .match_indices([',', ';', '\n'])
-                            .map(|(end, _)| end)
-                            .chain(std::iter::once(text.len()))
-                            .map(|end| {
-                                let part = text[start..end].replace("\\|", "|");
-                                start = end + 1;
-                                part
-                            })
-                            .collect();
-                        section.acceptance = list_items(parts.iter().map(String::as_str));
-                    }
-                    "priority" | "epic" => {
-                        section.fields.insert(key, text.replace("\\|", "|"));
-                    }
-                    _ => {
-                        section
-                            .fields
-                            .insert(key, replace_breaks(text, syntax).replace("\\|", "|"));
-                    }
+                if matches!(key, "id" | "title" | "status") {
+                    continue;
+                }
+                let text = unescape_pipes(text, syntax);
+                let syntax = unescape_pipes(syntax, syntax);
+                if key == "acceptance" {
+                    section.acceptance = list(&text, &syntax);
+                } else {
+                    section.fields.insert(key, (text, syntax));
                 }
             }
             collect_section(Some(section), source_file, tasks, diagnostics);

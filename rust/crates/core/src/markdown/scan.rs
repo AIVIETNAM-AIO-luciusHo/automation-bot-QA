@@ -22,6 +22,34 @@ impl Line {
     }
 }
 
+// Split the original text at delimiters visible in the scanner's byte-aligned syntax.
+pub(super) fn split_visible<'a>(
+    text: &'a str,
+    syntax: &'a str,
+    delimiter: impl Fn(char) -> bool + 'a,
+) -> impl Iterator<Item = &'a str> {
+    let mut start = 0;
+    syntax
+        .match_indices(delimiter)
+        .chain(std::iter::once((text.len(), "")))
+        .map(move |(end, separator)| {
+            let part = &text[start..end];
+            start = end + separator.len();
+            part
+        })
+}
+
+pub(super) fn unescape_pipes(text: &str, syntax: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut start = 0;
+    for (at, _) in syntax.match_indices(r"\|") {
+        result.push_str(&text[start..at]);
+        start = at + 1;
+    }
+    result.push_str(&text[start..]);
+    result
+}
+
 fn indent(line: &str) -> Option<&str> {
     let rest = line.trim_start_matches(' ');
     (line.len() - rest.len() < 4 && !rest.starts_with('\t')).then_some(rest)

@@ -81,6 +81,7 @@ fn positions(diagnostics: &[Diagnostic]) -> Vec<(&str, Option<usize>)> {
 #[test]
 fn allowlisted_cases_follow_rust_contract() {
     let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
+    let expected: Vec<Value> = serde_json::from_str(EXPECTED).unwrap();
     let allowlist: BTreeMap<String, String> = serde_json::from_str(ALLOWLIST).unwrap();
     for (name, reason) in allowlist {
         assert!(!reason.trim().is_empty(), "{name}");
@@ -102,6 +103,13 @@ fn allowlisted_cases_follow_rust_contract() {
                 vec![("UNCLOSED_COMMENT", Some(3)), ("COMMENTED_TASK", Some(3))],
             ),
             "fence-four-space-indent-debt" => (&["TASK-001", "TASK-002"][..], "", vec![]),
+            "mixed-formats-errors" => {
+                let mut expected = expected.iter().find(|c| c["name"] == name).unwrap().clone();
+                expected["tasks"][1]["title"] = json!(r"DB `a\|b`");
+                assert_eq!(serde_json::to_value(&tasks).unwrap(), expected["tasks"]);
+                assert_eq!(json!(snapshot(&diagnostics)), expected["diagnostics"]);
+                continue;
+            }
             "table-multibacktick-span-debt" => {
                 assert_eq!(tasks[0].title, "DB ``a|b``");
                 assert_eq!(tasks[0].assignees, ["TV01"]);
@@ -327,6 +335,46 @@ fn table_deliverable_keeps_list_separators_inside_code_spans() {
     assert_eq!(tasks.len(), 2);
     assert_eq!(tasks[0].acceptance_criteria, ["``a,b<br>c|d``", "x"]);
     assert_eq!(tasks[1].acceptance_criteria, ["một", "`β;γ,δ`", "hai"]);
+}
+
+#[test]
+fn table_owner_keeps_multibacktick_literal() {
+    let input = "| ID | Title | Owner |\n|---|---|---|\n| T01 | A | ``A;B<br>C|D``<br>TV01 |";
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].assignees, ["``A;B<br>C|D``", "TV01"]);
+}
+
+#[test]
+fn table_fields_preserve_code_and_process_visible_delimiters() {
+    for ticks in ["`", "``", "```"] {
+        let literal = format!(r"{ticks}α;β,γ<br>C\|D|E{ticks}");
+        let values = format!(r"{literal},x;y<BR />z\|w");
+        let input = format!(
+            "| ID | Title | Owner | Reviewer | Labels | GitHub | Depends on | Deliverable | Description | Epic |\n\
+             |---|---|---|---|---|---|---|---|---|---|\n\
+             | T01 | {literal} | {values} | {values} | {values} | {values} | {values} | {values} | {values} | A  {ticks}B  C{ticks}  D |"
+        );
+        let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(tasks.len(), 1);
+        let task = &tasks[0];
+        let expected = [literal.as_str(), "x", "y", "z|w"];
+        for items in [
+            &task.assignees,
+            &task.collaborators,
+            &task.labels,
+            &task.github,
+            &task.dependencies,
+            &task.acceptance_criteria,
+        ] {
+            assert_eq!(items, &expected);
+        }
+        assert_eq!(task.title, literal);
+        assert_eq!(task.description, format!("{literal},x;y\nz|w"));
+        assert_eq!(task.epic, format!("A {ticks}B  C{ticks} D"));
+    }
 }
 
 #[test]
