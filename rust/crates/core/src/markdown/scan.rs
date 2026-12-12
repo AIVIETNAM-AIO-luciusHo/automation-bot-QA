@@ -63,6 +63,7 @@ pub(super) fn unescape_pipes(text: &str, syntax: &str) -> String {
 enum Region {
     Text,
     Html,
+    InlineComment,
     InlineCode,
     IndentedCode,
     FencedCode,
@@ -85,6 +86,9 @@ impl Regions {
         for (event, range) in Parser::new(text).into_offset_iter() {
             match event {
                 Event::Code(_) => bytes[range].fill(Region::InlineCode),
+                Event::InlineHtml(_) if text[range.clone()].starts_with("<!--") => {
+                    bytes[range.start] = Region::InlineComment;
+                }
                 Event::Html(_) | Event::InlineHtml(_) => bytes[range].fill(Region::Html),
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => {
                     bytes[line_start(text, range.start)..range.end].fill(Region::IndentedCode);
@@ -130,17 +134,26 @@ fn escaped(prefix: &str) -> bool {
     prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
 }
 
-fn remove_comment(text: &mut String, source: &mut Vec<usize>, range: Range<usize>) {
-    // Keep line boundaries and source offsets, but remove comment bytes so
-    // neither indentation nor an exposed ATX heading/fence is shifted.
-    let newlines: Vec<_> = text.as_bytes()[range.clone()]
-        .iter()
-        .enumerate()
-        .filter(|&(_, &byte)| byte == b'\n')
-        .map(|(offset, _)| source[range.start + offset])
-        .collect();
-    text.replace_range(range.clone(), &"\n".repeat(newlines.len()));
-    source.splice(range, newlines);
+fn remove_comments(text: &mut String, source: &mut Vec<usize>, ranges: Vec<Range<usize>>) {
+    let mut projected = String::with_capacity(text.len());
+    let mut offsets = Vec::with_capacity(source.len());
+    let mut start = 0;
+    for range in ranges {
+        projected.push_str(&text[start..range.start]);
+        offsets.extend_from_slice(&source[start..range.start]);
+        // Preserve line boundaries and the source positions of retained bytes.
+        for (offset, byte) in text.as_bytes()[range.clone()].iter().enumerate() {
+            if *byte == b'\n' {
+                projected.push('\n');
+                offsets.push(source[range.start + offset]);
+            }
+        }
+        start = range.end;
+    }
+    projected.push_str(&text[start..]);
+    offsets.extend_from_slice(&source[start..]);
+    *text = projected;
+    *source = offsets;
 }
 
 pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
@@ -168,7 +181,9 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
     let mut cursor = 0;
     let regions = loop {
         let regions = Regions::parse(&projected);
-        let mut changed = false;
+        let mut comments = Vec::new();
+        let mut removed_before_cursor = 0;
+        let mut replaced_literal = false;
         while let Some(offset) = projected[cursor..].find("<!--") {
             let start = cursor + offset;
             cursor = start + 4;
@@ -180,23 +195,27 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
                 continue;
             }
             let prefix = &projected[line_start(&projected, start)..start];
-            let closes_here = projected[cursor..]
-                .split('\n')
-                .next()
-                .unwrap()
-                .contains("-->");
+            let rest_of_line = projected[cursor..].split('\n').next().unwrap();
+            let inline_close = rest_of_line.find("-->");
+            let closes_here = inline_close.is_some();
             if escaped(prefix) || (!prefix.trim().is_empty() && !closes_here) {
-                if region == Region::Html {
+                if matches!(region, Region::Html | Region::InlineComment) {
                     // A literal opener under bot rules must not turn later
                     // Markdown into a CommonMark HTML block or inline tag.
                     projected.replace_range(start..start + 1, "!");
-                    changed = true;
+                    replaced_literal = true;
                     break;
                 }
                 continue;
             }
 
-            let close = projected[cursor..].find("-->").map(|at| cursor + at);
+            let close = inline_close
+                .or_else(|| {
+                    projected[cursor + rest_of_line.len()..]
+                        .find("-->")
+                        .map(|at| rest_of_line.len() + at)
+                })
+                .map(|at| cursor + at);
             let end = close.map_or(projected.len() - 1, |at| at + 3);
             let opening_line = Some(number(source[start]));
             if close.is_none() {
@@ -209,15 +228,33 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
                 diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, opening_line));
             }
             bytes[source[start]..source[end - 1] + 1].fill(Region::Comment);
-            remove_comment(&mut projected, &mut source, start..end);
-            // A comment can expose new Markdown on its closing line. Resolve
-            // that block structure before looking at the next comment opener.
+            comments.push(start..end);
+            // Pipe-led lines retain their block syntax. With whitespace on
+            // both sides and no adjacent HTML, deleting a plain inline
+            // comment leaves the classification of later openers intact.
+            if region == Region::InlineComment
+                && closes_here
+                && prefix.trim_start_matches(' ').starts_with('|')
+                && prefix.ends_with(' ')
+                && projected.as_bytes().get(end) == Some(&b' ')
+                && !prefix.contains('<')
+                && !projected[cursor..end - 3].contains(['<', '>', '\'', '"', '`'])
+                && !rest_of_line[end - cursor..].contains('<')
+            {
+                removed_before_cursor += end - start;
+                cursor = end;
+                continue;
+            }
+            // Other removals can expose Markdown on the closing line.
             cursor = start;
-            changed = true;
             break;
         }
-        if !changed {
+        if comments.is_empty() && !replaced_literal {
             break regions;
+        }
+        if !comments.is_empty() {
+            cursor -= removed_before_cursor;
+            remove_comments(&mut projected, &mut source, comments);
         }
     };
 

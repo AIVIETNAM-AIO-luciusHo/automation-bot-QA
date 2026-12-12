@@ -481,3 +481,23 @@ fn prose_comment_opener_cannot_hide_code_in_the_next_block() {
         ["TASK-2"]
     );
 }
+
+#[test]
+fn large_table_preserves_rows_with_inline_comments() {
+    use std::fmt::Write;
+
+    let mut input = String::from("| ID | Title |\n| --- | --- |\n");
+    for row in 1..=10_000 {
+        writeln!(input, "| T{row} | <!-- ghi chú --> Tiêu đề {row} |").unwrap();
+    }
+    input.push_str("\n<!-- note -->    ## TASK-001: Ẩn\n\n## TASK-002: Hiện\n");
+
+    let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 10_001);
+    assert_eq!(tasks.last().unwrap().id, "TASK-002");
+    for (row, task) in (1..=10_000).zip(&tasks) {
+        assert_eq!(task.id, format!("T{row}"));
+        assert_eq!(task.title, format!("Tiêu đề {row}"));
+    }
+}
