@@ -7,6 +7,10 @@ use super::{
 };
 use crate::{Diagnostic, Level, Task};
 
+fn has_pipe(line: &Line) -> bool {
+    line.block_syntax().is_some_and(|body| body.contains('|'))
+}
+
 fn cells(line: &Line) -> Vec<(&str, &str)> {
     let syntax = line.syntax.trim_start();
     let offset = line.syntax.len() - syntax.len();
@@ -53,11 +57,9 @@ pub(super) fn parse(
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let mut last_task_table = false;
-    for block in lines.chunk_by(|a, b| {
-        a.number + 1 == b.number && a.syntax.contains('|') && b.syntax.contains('|')
-    }) {
+    for block in lines.chunk_by(|a, b| a.number + 1 == b.number && has_pipe(a) && has_pipe(b)) {
         let first = &block[0];
-        if !first.syntax.contains('|') {
+        if !has_pipe(first) {
             continue;
         }
         let header = cells(first);

@@ -425,3 +425,59 @@ fn tables_use_visible_rows_and_report_skipped_columns() {
         assert!(warning.contains(name), "{warning}");
     }
 }
+
+#[test]
+fn comment_closers_preserve_indentation_of_visible_markdown() {
+    for prefix in ["<!-- ghi chú -->", "<!-- ghi chú\n-->"] {
+        let input = format!(
+            "Văn xuôi\n{prefix}    ## TASK-1: Ẩn\n\nVăn xuôi\n{prefix}    | ID | Title |\n    |---|---|\n    | T02 | Ẩn |\n\n## TASK-3: Hiện"
+        );
+        let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["TASK-3"]
+        );
+    }
+}
+
+#[test]
+fn multiple_comments_on_one_line_preserve_visible_table_cells_and_code() {
+    let input = "| ID | Title | Deliverable |\n\
+                 |---|---|---|\n\
+                 | T01 | <!-- ghi chú -->``a|b <!-- literal -->`` <!-- ghi chú --> | ``x;y<br>z``<br>m |";
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "``a|b <!-- literal -->``");
+    assert_eq!(tasks[0].acceptance_criteria, ["``x;y<br>z``", "m"]);
+}
+
+#[test]
+fn block_code_inside_containers_masks_tasks_and_comment_markers() {
+    for fence in ["~~~", "```"] {
+        let input = format!(
+            "- Ghi chú\n  {fence}md\n  <!--\n  ## TASK-1: Ẩn\n  {fence}\n\n\
+             > {fence}\n> <!--\n> | ID | Title |\n> |---|---|\n> | T02 | Ẩn |\n> {fence}\n\n\
+             - Ghi chú\n\n      ## TASK-3: Ẩn\n      <!--\n\n\
+             >     <!--\n>     ## TASK-4: Ẩn\n\n## TASK-5: Hiện"
+        );
+        let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["TASK-5"]
+        );
+    }
+}
+
+#[test]
+fn prose_comment_opener_cannot_hide_code_in_the_next_block() {
+    let input = "Văn xuôi <!-- literal\n\n```\n## TASK-1: Ẩn\n-->\n```\n## TASK-2: Hiện";
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["TASK-2"]
+    );
+}

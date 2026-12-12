@@ -297,7 +297,7 @@ pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnost
         let syntax = line.syntax.trim_start_matches(' ');
         let offset = line.syntax.len() - syntax.len();
         let number = Some(line.number);
-        let head = heading(syntax);
+        let head = line.block_syntax().and_then(heading);
         if let Some((depth, spaced, name)) = head {
             if depth == 2 {
                 collect_section(current.take(), source_file, &mut found, &mut diagnostics);

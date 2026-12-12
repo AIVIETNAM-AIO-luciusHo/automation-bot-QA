@@ -1,6 +1,8 @@
-use std::collections::HashMap;
+use std::ops::Range;
 
-use super::{comment_task_data, diagnostic, heading};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+
+use super::{comment_task_data, diagnostic};
 use crate::{Diagnostic, Level};
 
 #[derive(Clone)]
@@ -12,6 +14,13 @@ pub(super) struct Line {
 }
 
 impl Line {
+    pub fn block_syntax(&self) -> Option<&str> {
+        let body = self.syntax.trim_start_matches(' ');
+        // A paragraph continuation can retain indentation even though it is
+        // not a code block. Bot headings and tables still start at block indent.
+        (self.syntax.len() - body.len() < 4 && !body.starts_with('\t')).then_some(body)
+    }
+
     fn push(&mut self, text: &str, code: bool) {
         self.text.push_str(text);
         if code {
@@ -50,210 +59,212 @@ pub(super) fn unescape_pipes(text: &str, syntax: &str) -> String {
     result
 }
 
-fn indent(line: &str) -> Option<&str> {
-    let rest = line.trim_start_matches(' ');
-    (line.len() - rest.len() < 4 && !rest.starts_with('\t')).then_some(rest)
+#[derive(Clone, Copy, PartialEq)]
+enum Region {
+    Text,
+    Html,
+    InlineCode,
+    IndentedCode,
+    FencedCode,
+    Comment,
 }
 
-fn fence(line: &str) -> Option<(u8, usize, &str)> {
-    let byte = *line.as_bytes().first()?;
-    let length = line.bytes().take_while(|c| *c == byte).count();
-    (matches!(byte, b'`' | b'~') && length >= 3).then(|| (byte, length, &line[length..]))
+struct Regions {
+    bytes: Vec<Region>,
+    unclosed_fences: Vec<usize>,
 }
 
-fn opener(line: &str) -> Option<(u8, usize)> {
-    let (byte, length, info) = fence(line)?;
-    (byte != b'`' || !info.contains('`')).then_some((byte, length))
-}
+impl Regions {
+    fn parse(text: &str) -> Self {
+        let mut bytes = vec![Region::Text; text.len()];
+        let mut unclosed_fences = Vec::new();
+        let mut fenced = None;
 
-fn escaped(line: &str, at: usize) -> bool {
-    line.as_bytes()[..at]
-        .iter()
-        .rev()
-        .take_while(|&&b| b == b'\\')
-        .count()
-        % 2
-        == 1
-}
-
-fn paragraph_boundary(line: &str) -> bool {
-    if line.trim().is_empty() {
-        return true;
+        // GFM would split a row at pipes before parsing inline code. Bot tables
+        // split at visible pipes after code spans have been identified.
+        for (event, range) in Parser::new(text).into_offset_iter() {
+            match event {
+                Event::Code(_) => bytes[range].fill(Region::InlineCode),
+                Event::Html(_) | Event::InlineHtml(_) => bytes[range].fill(Region::Html),
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => {
+                    bytes[line_start(text, range.start)..range.end].fill(Region::IndentedCode);
+                }
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
+                    bytes[line_start(text, range.start)..range.end].fill(Region::FencedCode);
+                    let opening_end =
+                        range.start + text[range.start..].find('\n').unwrap_or(range.len());
+                    fenced = Some((range.start, opening_end + 1));
+                }
+                Event::Text(_) if fenced.is_some() => {
+                    if let Some((_, content_end)) = &mut fenced {
+                        *content_end = range.end;
+                    }
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    // The closing delimiter belongs to the block range but
+                    // emits no Text event. A fence may also end with its
+                    // list or blockquote, before the document ends.
+                    if let Some((start, content_end)) = fenced.take() {
+                        let explicit_close =
+                            range.end > content_end && text.as_bytes()[range.end - 1] != b'\n';
+                        if !explicit_close && text[range.end..].trim().is_empty() {
+                            unclosed_fences.push(start);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self {
+            bytes,
+            unclosed_fences,
+        }
     }
-    let Some(line) = indent(line) else {
-        return false;
-    };
-    let marker = line.chars().next().unwrap_or_default();
-    let underline = matches!(marker, '-' | '=')
-        && line
-            .trim_end_matches([' ', '\t'])
-            .chars()
-            .all(|c| c == marker);
-    let thematic_break = matches!(marker, '-' | '*' | '_')
-        && line.chars().filter(|c| *c == marker).count() >= 3
-        && line.chars().all(|c| c == marker || matches!(c, ' ' | '\t'));
-    let numbered_item = line.strip_prefix('1').is_some_and(|tail| {
-        tail.strip_prefix(['.', ')'])
-            .is_some_and(|body| body.starts_with([' ', '\t']))
-    });
-    underline
-        || thematic_break
-        || numbered_item
-        || opener(line).is_some()
-        || heading(line).is_some_and(|(_, has_space, _)| has_space)
-        || line.starts_with('>')
-        || line
-            .strip_prefix(['-', '+', '*'])
-            .is_some_and(|tail| tail.starts_with([' ', '\t']))
+}
+
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |newline| newline + 1)
+}
+
+fn escaped(prefix: &str) -> bool {
+    prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
+}
+
+fn remove_comment(text: &mut String, source: &mut Vec<usize>, range: Range<usize>) {
+    // Keep line boundaries and source offsets, but remove comment bytes so
+    // neither indentation nor an exposed ATX heading/fence is shifted.
+    let newlines: Vec<_> = text.as_bytes()[range.clone()]
+        .iter()
+        .enumerate()
+        .filter(|&(_, &byte)| byte == b'\n')
+        .map(|(offset, _)| source[range.start + offset])
+        .collect();
+    text.replace_range(range.clone(), &"\n".repeat(newlines.len()));
+    source.splice(range, newlines);
 }
 
 pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
     let text = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
-        .replace("\r\n", "\n");
-    let rows: Vec<_> = text
-        .split_terminator([
-            '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
-        ])
+        .replace("\r\n", "\n")
+        .replace(
+            [
+                '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+            ],
+            "\n",
+        );
+    let mut projected = text.clone();
+    // A final newline distinguishes an implicit EOF from a closing fence
+    // that consumes the remainder of the final source line.
+    projected.push('\n');
+    let mut source: Vec<_> = (0..projected.len()).collect();
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
+    let number = |at| starts.partition_point(|&start| start <= at);
+    let mut bytes = vec![Region::Text; text.len()];
+    let mut diagnostics = Vec::new();
+    let mut cursor = 0;
+    let regions = loop {
+        let regions = Regions::parse(&projected);
+        let mut changed = false;
+        while let Some(offset) = projected[cursor..].find("<!--") {
+            let start = cursor + offset;
+            cursor = start + 4;
+            let region = regions.bytes[start];
+            if matches!(
+                region,
+                Region::InlineCode | Region::IndentedCode | Region::FencedCode
+            ) {
+                continue;
+            }
+            let prefix = &projected[line_start(&projected, start)..start];
+            let closes_here = projected[cursor..]
+                .split('\n')
+                .next()
+                .unwrap()
+                .contains("-->");
+            if escaped(prefix) || (!prefix.trim().is_empty() && !closes_here) {
+                if region == Region::Html {
+                    // A literal opener under bot rules must not turn later
+                    // Markdown into a CommonMark HTML block or inline tag.
+                    projected.replace_range(start..start + 1, "!");
+                    changed = true;
+                    break;
+                }
+                continue;
+            }
 
-    // Index exact-length backtick runs within each paragraph for bounded lookahead.
-    // Backslashes can escape an opener, but have no special meaning inside code.
-    let mut ticks: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
-    let mut block_ends = vec![rows.len(); rows.len()];
-    let mut block_end = rows.len();
-    for (row, line) in rows.iter().enumerate().rev() {
-        block_ends[row] = block_end;
-        if paragraph_boundary(line) {
-            block_end = row;
+            let close = projected[cursor..].find("-->").map(|at| cursor + at);
+            let end = close.map_or(projected.len() - 1, |at| at + 3);
+            let opening_line = Some(number(source[start]));
+            if close.is_none() {
+                diagnostics.push(diagnostic("UNCLOSED_COMMENT", Level::Error, opening_line));
+            }
+            if projected[cursor..close.unwrap_or(end)]
+                .lines()
+                .any(comment_task_data)
+            {
+                diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, opening_line));
+            }
+            bytes[source[start]..source[end - 1] + 1].fill(Region::Comment);
+            remove_comment(&mut projected, &mut source, start..end);
+            // A comment can expose new Markdown on its closing line. Resolve
+            // that block structure before looking at the next comment opener.
+            cursor = start;
+            changed = true;
+            break;
         }
+        if !changed {
+            break regions;
+        }
+    };
+
+    for start in regions.unclosed_fences {
+        diagnostics.push(diagnostic(
+            "UNCLOSED_FENCE",
+            Level::Error,
+            Some(number(source[start])),
+        ));
     }
-    for (row, line) in rows.iter().enumerate() {
-        let mut at = 0;
-        while let Some(start) = line[at..].find('`') {
-            at += start;
-            let length = line[at..].bytes().take_while(|&b| b == b'`').count();
-            ticks.entry(length).or_default().push((row, at));
-            at += length;
+    for (at, region) in source
+        .into_iter()
+        .zip(regions.bytes)
+        .take_while(|(at, _)| *at < text.len())
+    {
+        if bytes[at] != Region::Comment {
+            bytes[at] = region;
         }
     }
 
     let mut lines = Vec::new();
-    let mut diagnostics = Vec::new();
-    let mut open_fence: Option<(u8, usize, usize)> = None;
-    let mut inline_end = None;
-    let mut comment: Option<(usize, bool)> = None;
-
-    for (row, raw) in rows.into_iter().enumerate() {
-        let number = row + 1;
-        if let Some((byte, length, _)) = open_fence {
-            if indent(raw).and_then(fence).is_some_and(|(b, n, tail)| {
-                b == byte && n >= length && tail.trim_matches([' ', '\t']).is_empty()
-            }) {
-                open_fence = None;
-            }
+    for (row, raw) in text.split_terminator('\n').enumerate() {
+        let start = starts[row];
+        let mask = &bytes[start..start + raw.len()];
+        if mask.contains(&Region::FencedCode)
+            || (raw.is_empty() && bytes.get(start) == Some(&Region::FencedCode))
+        {
             continue;
         }
         let mut line = Line {
-            number,
+            number: row + 1,
             text: String::new(),
             syntax: String::new(),
         };
-        if comment.is_none() && inline_end.is_none() {
-            let Some(rest) = indent(raw) else {
-                line.push(raw, true);
-                lines.push(line);
-                continue;
-            };
-            if let Some((byte, length)) = opener(rest) {
-                open_fence = Some((byte, length, number));
-                continue;
+        for (at, ch) in raw.char_indices() {
+            let region = mask[at];
+            if region != Region::Comment {
+                line.push(
+                    &raw[at..at + ch.len_utf8()],
+                    matches!(region, Region::InlineCode | Region::IndentedCode),
+                );
             }
         }
-
-        let mut at = 0;
-        let mut removed_comment = false;
-        let last_comment_end = raw.rfind("-->");
-        while at < raw.len() || comment.is_some() {
-            if let Some((start, has_task)) = &mut comment {
-                removed_comment = true;
-                let Some(end) = raw[at..].find("-->") else {
-                    *has_task = *has_task || comment_task_data(&raw[at..]);
-                    break;
-                };
-                if *has_task || comment_task_data(&raw[at..at + end]) {
-                    diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, Some(*start)));
-                }
-                comment = None;
-                at += end + 3;
-                let tail = &raw[at..];
-                if let Some(rest) = indent(tail) {
-                    let spaces = line.syntax.len() + tail.len() - rest.len();
-                    if spaces < 4 && line.syntax.bytes().all(|b| b == b' ') {
-                        if let Some((byte, length)) = opener(rest) {
-                            open_fence = Some((byte, length, number));
-                            break;
-                        }
-                    }
-                }
-            } else if let Some((end_row, end_at)) = inline_end {
-                if row < end_row {
-                    line.push(&raw[at..], true);
-                    break;
-                }
-                line.push(&raw[at..end_at], true);
-                at = end_at;
-                inline_end = None;
-            } else if raw[at..].starts_with("<!--")
-                && !escaped(raw, at)
-                && (line.syntax.trim().is_empty()
-                    || last_comment_end.is_some_and(|end| end >= at + 4))
-            {
-                comment = Some((number, false));
-                at += 4;
-            } else if raw[at..].starts_with('`') {
-                if escaped(raw, at) {
-                    line.push("`", false);
-                    at += 1;
-                    continue;
-                }
-                let length = raw[at..].bytes().take_while(|&b| b == b'`').count();
-                if let Some(runs) = ticks.get(&length) {
-                    let next = runs.partition_point(|&pos| pos < (row, at + length));
-                    if let Some(&(end_row, end_at)) = runs.get(next) {
-                        // A comment may have exposed an ATX heading on this line.
-                        let in_heading = indent(&line.syntax).is_some_and(|prefix| {
-                            let body = prefix.trim_start_matches('#');
-                            (1..=6).contains(&(prefix.len() - body.len()))
-                                && body.starts_with(char::is_whitespace)
-                        });
-                        if end_row == row || (!in_heading && end_row < block_ends[row]) {
-                            inline_end = Some((end_row, end_at + length));
-                            continue;
-                        }
-                    }
-                }
-                line.push(&raw[at..at + length], false);
-                at += length;
-            } else {
-                let end = raw[at..].find(['<', '`']).map_or(raw.len(), |n| at + n);
-                let end = if end == at { at + 1 } else { end };
-                line.push(&raw[at..end], false);
-                at = end;
-            }
-        }
-        if !removed_comment || !line.text.trim().is_empty() {
+        let touched_comment = mask.contains(&Region::Comment)
+            || bytes.get(start + raw.len()) == Some(&Region::Comment);
+        if !touched_comment || !line.text.trim().is_empty() {
             lines.push(line);
-        }
-    }
-    if let Some((_, _, start)) = open_fence {
-        diagnostics.push(diagnostic("UNCLOSED_FENCE", Level::Error, Some(start)));
-    }
-    if let Some((start, has_task)) = comment {
-        diagnostics.push(diagnostic("UNCLOSED_COMMENT", Level::Error, Some(start)));
-        if has_task {
-            diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, Some(start)));
         }
     }
     (lines, diagnostics)
