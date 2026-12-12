@@ -501,3 +501,43 @@ fn large_table_preserves_rows_with_inline_comments() {
         assert_eq!(task.title, format!("Tiêu đề {row}"));
     }
 }
+
+#[test]
+fn comment_scanning_scales_for_tables_and_headings() {
+    use std::fmt::Write;
+    use std::time::{Duration, Instant};
+
+    for kind in ["bảng liền", "bảng có khoảng trắng", "heading xen comment"] {
+        let measure = |count| {
+            let mut input = if kind.starts_with("bảng") {
+                String::from("| ID | Title |\n| --- | --- |\n")
+            } else {
+                String::new()
+            };
+            for row in 1..=count {
+                match kind {
+                    "bảng liền" => writeln!(input, "| T{row} | <!-- ghi chú -->A |"),
+                    "bảng có khoảng trắng" => {
+                        writeln!(input, "| T{row} | <!-- ghi chú --> A |")
+                    }
+                    _ => writeln!(input, "<!-- ghi chú -->## TASK-{row}: A\n<!-- ghi chú -->"),
+                }
+                .unwrap();
+            }
+            let start = Instant::now();
+            let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+            let elapsed = start.elapsed();
+            assert!(diagnostics.is_empty(), "{kind}: {diagnostics:?}");
+            assert_eq!(tasks.len(), count);
+            assert!(tasks.iter().all(|task| task.title == "A"), "{kind}");
+            elapsed
+        };
+
+        // Lấy mẫu tốt nhất để giảm ảnh hưởng của việc chạy test song song.
+        let small = (0..3).map(|_| measure(2_500)).min().unwrap();
+        let large = (0..3).map(|_| measure(10_000)).min().unwrap();
+        assert!(large < Duration::from_secs(2), "{kind}: {large:?}");
+        assert!(large < small * 8, "{kind}: {small:?} → {large:?}");
+        println!("{kind}: {small:?} → {large:?}");
+    }
+}

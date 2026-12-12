@@ -62,8 +62,6 @@ pub(super) fn unescape_pipes(text: &str, syntax: &str) -> String {
 #[derive(Clone, Copy, PartialEq)]
 enum Region {
     Text,
-    Html,
-    InlineComment,
     InlineCode,
     IndentedCode,
     FencedCode,
@@ -86,10 +84,6 @@ impl Regions {
         for (event, range) in Parser::new(text).into_offset_iter() {
             match event {
                 Event::Code(_) => bytes[range].fill(Region::InlineCode),
-                Event::InlineHtml(_) if text[range.clone()].starts_with("<!--") => {
-                    bytes[range.start] = Region::InlineComment;
-                }
-                Event::Html(_) | Event::InlineHtml(_) => bytes[range].fill(Region::Html),
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => {
                     bytes[line_start(text, range.start)..range.end].fill(Region::IndentedCode);
                 }
@@ -134,26 +128,26 @@ fn escaped(prefix: &str) -> bool {
     prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
 }
 
-fn remove_comments(text: &mut String, source: &mut Vec<usize>, ranges: Vec<Range<usize>>) {
-    let mut projected = String::with_capacity(text.len());
-    let mut offsets = Vec::with_capacity(source.len());
-    let mut start = 0;
-    for range in ranges {
-        projected.push_str(&text[start..range.start]);
-        offsets.extend_from_slice(&source[start..range.start]);
-        // Preserve line boundaries and the source positions of retained bytes.
-        for (offset, byte) in text.as_bytes()[range.clone()].iter().enumerate() {
-            if *byte == b'\n' {
-                projected.push('\n');
-                offsets.push(source[range.start + offset]);
-            }
-        }
-        start = range.end;
+fn code_ranges(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    Parser::new(text)
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => Some(range),
+            _ => None,
+        })
+}
+
+fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+    let body = line.trim_start_matches(' ');
+    if line.len() - body.len() >= 4 {
+        return None;
     }
-    projected.push_str(&text[start..]);
-    offsets.extend_from_slice(&source[start..]);
-    *text = projected;
-    *source = offsets;
+    let marker = *body.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let count = body.bytes().take_while(|&byte| byte == marker).count();
+    (count >= 3).then(|| (marker, count, &body[count..]))
 }
 
 pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
@@ -167,96 +161,118 @@ pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
             ],
             "\n",
         );
-    let mut projected = text.clone();
-    // A final newline distinguishes an implicit EOF from a closing fence
-    // that consumes the remainder of the final source line.
-    projected.push('\n');
-    let mut source: Vec<_> = (0..projected.len()).collect();
     let starts: Vec<_> = std::iter::once(0)
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
     let number = |at| starts.partition_point(|&start| start <= at);
     let mut bytes = vec![Region::Text; text.len()];
     let mut diagnostics = Vec::new();
-    let mut cursor = 0;
-    let regions = loop {
-        let regions = Regions::parse(&projected);
-        let mut comments = Vec::new();
-        let mut removed_before_cursor = 0;
-        let mut replaced_literal = false;
-        while let Some(offset) = projected[cursor..].find("<!--") {
-            let start = cursor + offset;
-            cursor = start + 4;
-            let region = regions.bytes[start];
-            if matches!(
-                region,
-                Region::InlineCode | Region::IndentedCode | Region::FencedCode
-            ) {
+    let mut projected = String::with_capacity(text.len() + 1);
+    let mut source = Vec::with_capacity(text.len() + 1);
+    let mut codes = code_ranges(&text).peekable();
+    let mut closes = text.match_indices("-->").map(|(at, _)| at).peekable();
+    let mut covered = 0;
+    let mut exposed_fence = None;
+    let mut fence_end = 0;
+
+    for (row, line) in text.split_inclusive('\n').enumerate() {
+        let start = starts[row];
+        let line_end = start + line.len();
+        let output_start = projected.len();
+        if let Some((marker, count)) = exposed_fence {
+            if fence_marker(line).is_some_and(|(byte, len, tail)| {
+                byte == marker && len >= count && tail.trim_matches([' ', '\t', '\n']).is_empty()
+            }) {
+                exposed_fence = None;
+                fence_end = line_end;
+            }
+            projected.push_str(line);
+            source.extend(start..line_end);
+            continue;
+        }
+        let mut cursor = start.max(covered.min(line_end));
+        let mut changed = cursor != start;
+        let mut has_text = false;
+        for (offset, _) in line.match_indices("<!--") {
+            let at = start + offset;
+            if at < cursor {
                 continue;
             }
-            let prefix = &projected[line_start(&projected, start)..start];
-            let rest_of_line = projected[cursor..].split('\n').next().unwrap();
-            let inline_close = rest_of_line.find("-->");
-            let closes_here = inline_close.is_some();
-            if escaped(prefix) || (!prefix.trim().is_empty() && !closes_here) {
-                if matches!(region, Region::Html | Region::InlineComment) {
-                    // A literal opener under bot rules must not turn later
-                    // Markdown into a CommonMark HTML block or inline tag.
-                    projected.replace_range(start..start + 1, "!");
-                    replaced_literal = true;
-                    break;
-                }
+            let prefix = &text[cursor..at];
+            projected.push_str(prefix);
+            source.extend(cursor..at);
+            cursor = at;
+            has_text |= !prefix.trim().is_empty();
+
+            while codes.peek().is_some_and(|range| range.end <= at) {
+                codes.next();
+            }
+            let original_code = codes.peek().is_some_and(|range| {
+                range.contains(&at)
+                    && range.start >= fence_end
+                    && bytes[range.start] != Region::Comment
+            });
+            let visible = &projected[output_start..];
+            let in_code = if changed && (visible.contains('`') || fence_marker(visible).is_some()) {
+                // Only the line joined by a removal can expose a new opener.
+                let local = format!("{visible}{}", &text[at..line_end]);
+                code_ranges(&local).any(|range| range.contains(&visible.len()))
+                    || (original_code && codes.peek().unwrap().start < start)
+            } else {
+                original_code
+            };
+            if in_code {
+                continue;
+            }
+            while closes.peek().is_some_and(|&close| close < at + 4) {
+                closes.next();
+            }
+            let close = closes.peek().copied();
+            if escaped(visible) || (has_text && close.is_none_or(|close| close >= line_end)) {
+                // Keep literal openers from changing the projected Markdown's HTML blocks.
+                projected.push('!');
+                source.push(at);
+                cursor += 1;
+                changed = true;
                 continue;
             }
 
-            let close = inline_close
-                .or_else(|| {
-                    projected[cursor + rest_of_line.len()..]
-                        .find("-->")
-                        .map(|at| rest_of_line.len() + at)
-                })
-                .map(|at| cursor + at);
-            let end = close.map_or(projected.len() - 1, |at| at + 3);
-            let opening_line = Some(number(source[start]));
+            let end = close.map_or(text.len(), |at| at + 3);
+            let opening_line = Some(row + 1);
             if close.is_none() {
                 diagnostics.push(diagnostic("UNCLOSED_COMMENT", Level::Error, opening_line));
             }
-            if projected[cursor..close.unwrap_or(end)]
+            if text[at + 4..close.unwrap_or(end)]
                 .lines()
                 .any(comment_task_data)
             {
                 diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, opening_line));
             }
-            bytes[source[start]..source[end - 1] + 1].fill(Region::Comment);
-            comments.push(start..end);
-            // Pipe-led lines retain their block syntax. With whitespace on
-            // both sides and no adjacent HTML, deleting a plain inline
-            // comment leaves the classification of later openers intact.
-            if region == Region::InlineComment
-                && closes_here
-                && prefix.trim_start_matches(' ').starts_with('|')
-                && prefix.ends_with(' ')
-                && projected.as_bytes().get(end) == Some(&b' ')
-                && !prefix.contains('<')
-                && !projected[cursor..end - 3].contains(['<', '>', '\'', '"', '`'])
-                && !rest_of_line[end - cursor..].contains('<')
-            {
-                removed_before_cursor += end - start;
-                cursor = end;
-                continue;
+            bytes[at..end].fill(Region::Comment);
+            covered = end;
+            cursor = end.min(line_end);
+            changed = true;
+        }
+        projected.push_str(&text[cursor..line_end]);
+        source.extend(cursor..line_end);
+        if cursor == line_end && line.ends_with('\n') {
+            projected.push('\n');
+            source.push(line_end - 1);
+        }
+
+        if changed {
+            let visible = projected[output_start..].trim_end_matches('\n');
+            if let Some((marker, count, tail)) = fence_marker(visible) {
+                if marker != b'`' || !tail.contains('`') {
+                    exposed_fence = Some((marker, count));
+                }
             }
-            // Other removals can expose Markdown on the closing line.
-            cursor = start;
-            break;
         }
-        if comments.is_empty() && !replaced_literal {
-            break regions;
-        }
-        if !comments.is_empty() {
-            cursor -= removed_before_cursor;
-            remove_comments(&mut projected, &mut source, comments);
-        }
-    };
+    }
+    // A final newline distinguishes an implicit EOF from a closing fence.
+    projected.push('\n');
+    source.push(text.len());
+    let regions = Regions::parse(&projected);
 
     for start in regions.unclosed_fences {
         diagnostics.push(diagnostic(
