@@ -134,3 +134,12 @@ tạm. Thời gian tạo fixture và kiểm tra artifact nằm ngoài khoảng �
 Để sinh lại snapshot, chạy
 `UV_OFFLINE=1 UV_NO_SYNC=1 uv run python tools/make_golden.py`.
 Test pytest sinh vào thư mục tạm và so byte với `golden/expected.json`.
+
+## Lỗi đã biết của bộ quét Rust sau R2a (chưa sửa; sửa cùng R2b)
+Tester độc lập (SHA `d55bdb1`) FAIL đúng một ca, Owner chọn merge và ghi nhận ở đây:
+```markdown
+<!-- ghi chú -->## TASK-1: Tiêu đề `
+<!-- `
+## TASK-2: Phải ẩn
+```
+Hành vi MONG MUỐN: chỉ đọc `TASK-1`; `UNCLOSED_COMMENT` và `COMMENTED_TASK` ở dòng 2. Hiện Rust đọc cả `TASK-2` vì bộ quét xác định ranh giới heading trước khi bỏ comment đầu dòng, nên backtick ở dòng 2 đóng code span của heading. Biến thể `<!-- - Owner: ` -->` cũng làm mất `COMMENTED_TASK` ở dòng 2. Nguyên nhân gốc: thứ tự xử lý comment so với code span trong cùng một dòng. Cần test hồi quy khi sửa. Rust chưa được nối vào đường chạy thật nên chưa ảnh hưởng người dùng.
