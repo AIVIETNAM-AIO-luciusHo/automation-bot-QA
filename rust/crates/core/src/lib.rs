@@ -80,6 +80,14 @@ impl LoadError {
 
 /// Đọc Markdown trong workspace và chuẩn hóa BOM cùng ký tự xuống dòng.
 pub fn read_markdown(workspace: &Path, path: &Path) -> Result<String, LoadError> {
+    read_workspace_text(workspace, path, &["md"])
+}
+
+fn read_workspace_text(
+    workspace: &Path,
+    path: &Path,
+    extensions: &[&str],
+) -> Result<String, LoadError> {
     if path.components().any(|part| part == Component::ParentDir) {
         return Err(LoadError::OutsideWorkspace);
     }
@@ -94,9 +102,11 @@ pub fn read_markdown(workspace: &Path, path: &Path) -> Result<String, LoadError>
     }
     let metadata = fs::metadata(&target).map_err(|_| LoadError::Io)?;
     if !metadata.is_file()
-        || !target
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+        || !target.extension().is_some_and(|ext| {
+            extensions
+                .iter()
+                .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+        })
     {
         return Err(LoadError::InvalidFile);
     }
@@ -126,3 +136,6 @@ mod tests;
 
 mod markdown;
 pub use markdown::parse_markdown;
+
+mod members;
+pub use members::{load_members, resolve_task, Directory, MembersError, ReferenceError, Resolved};
