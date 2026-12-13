@@ -73,6 +73,11 @@ fn next_event(parser: &mut Parser<impl Iterator<Item = char>>) -> Result<Event, 
         | Event::Scalar(_, _, 1.., _)
         | Event::MappingStart(1.., _)
         | Event::SequenceStart(1.., _) => Err(MembersError::AnchorOrAlias),
+        Event::Scalar(_, _, _, Some(ref tag))
+            if tag.handle == "tag:yaml.org,2002:" && tag.suffix == "str" =>
+        {
+            Ok(event)
+        }
         Event::Scalar(_, _, _, Some(_))
         | Event::MappingStart(_, Some(_))
         | Event::SequenceStart(_, Some(_)) => Err(MembersError::Yaml),
@@ -89,7 +94,7 @@ fn read_node(
         return Err(MembersError::TooDeep);
     }
     match event {
-        Event::Scalar(value, TScalarStyle::Plain, _, _) => {
+        Event::Scalar(value, TScalarStyle::Plain, _, None) => {
             // PyYAML suy diễn ngày và các giá trị logic này thành kiểu khác chuỗi.
             if matches!(value.as_bytes(), [a, b, c, d, b'-', e, f, b'-', g, h, rest @ ..]
                 if [a, b, c, d, e, f, g, h].into_iter().all(u8::is_ascii_digit)
@@ -97,10 +102,19 @@ fn read_node(
             {
                 return Ok(Yaml::Null);
             }
-            match value.to_ascii_lowercase().as_str() {
-                "yes" | "no" | "on" | "off" | "null" => Ok(Yaml::Null),
-                _ => Ok(Yaml::from_str(&value)),
-            }
+            let scalar = match value.as_str() {
+                "yes" | "Yes" | "YES" | "no" | "No" | "NO" | "on" | "On" | "ON" | "off" | "Off"
+                | "OFF" | "Null" | "NULL" => Yaml::Null,
+                _ => Yaml::from_str(&value),
+            };
+            // PyYAML đọc số có tiền tố 0o và số mũ không dấu chấm dưới dạng chuỗi.
+            Ok(match scalar {
+                Yaml::Integer(_) if value.starts_with("0o") => Yaml::String(value),
+                Yaml::Real(_) if !value.contains('.') && value.contains(['e', 'E']) => {
+                    Yaml::String(value)
+                }
+                _ => scalar,
+            })
         }
         Event::Scalar(value, _, _, _) => Ok(Yaml::String(value)),
         Event::MappingStart(_, _) => {
@@ -177,11 +191,13 @@ impl Directory {
         }) {
             return Err(MembersError::Yaml);
         }
+        // yaml-rust2 chỉ nhận CR/LF. Chuẩn hóa cả dấu ngắt dòng YAML 1.1
+        // để comment kết thúc trước khóa ở dòng kế tiếp.
         let text = text
             .strip_prefix('\u{feff}')
             .unwrap_or(text)
             .replace("\r\n", "\n")
-            .replace('\r', "\n");
+            .replace(['\r', '\u{85}', '\u{2028}', '\u{2029}'], "\n");
         let mut parser = Parser::new_from_str(&text);
         if next_event(&mut parser)? != Event::StreamStart
             || next_event(&mut parser)? != Event::DocumentStart
@@ -294,7 +310,10 @@ impl Directory {
         }
         self.names
             .get(&identity_key(trimmed))
-            .or_else(|| self.logins.get(&trimmed.to_ascii_lowercase()))
+            .or_else(|| {
+                let folded: String = trimmed.chars().default_case_fold().collect();
+                self.logins.get(&folded)
+            })
             .map(String::as_str)
             .ok_or(ReferenceError::UnknownMember)
     }

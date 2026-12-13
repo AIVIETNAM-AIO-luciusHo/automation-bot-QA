@@ -126,6 +126,53 @@ fn rejects_unsafe_yaml() {
 }
 
 #[test]
+fn yaml_unicode_line_breaks_end_comments() {
+    for separator in ['\u{85}', '\u{2028}', '\u{2029}'] {
+        let prefix = format!(
+            "members:\n  TV01:\n    display_name: An\n    github: one # comment{separator}"
+        );
+        let error = Directory::from_text(&format!("{prefix}    github: two\n")).unwrap_err();
+        assert!(matches!(error, MembersError::DuplicateKey));
+        assert_eq!(error.code(), "MEMBERS_ERROR");
+
+        let directory = Directory::from_text(&format!("{prefix}    aliases: [Other]\n")).unwrap();
+        assert_eq!(directory.resolve_ref("Other"), Ok("one"));
+    }
+}
+
+#[test]
+fn accepts_yaml_string_logins_and_folds_bare_login_references() {
+    let text = "members:
+  TV01: {display_name: An, github: 0o12}
+  TV02: {display_name: Bình, github: 1e3}
+  TV03: {display_name: Chi, github: yEs}
+  TV04: {display_name: Dũng, github: !!str Kdev}
+  TV05: {display_name: Hà, github: sdev}
+  TV06: {display_name: Minh, github: !!str 123}
+";
+    let directory = Directory::from_text(text).unwrap();
+    for (reference, login) in [
+        ("An", "0o12"),
+        ("Bình", "1e3"),
+        ("Chi", "yEs"),
+        ("Kdev", "Kdev"),
+        ("ſdev", "sdev"),
+        ("Minh", "123"),
+    ] {
+        assert_eq!(directory.resolve_ref(reference), Ok(login), "{reference}");
+    }
+    assert_eq!(
+        directory.resolve_ref("@Kdev"),
+        Err(ReferenceError::InvalidLogin)
+    );
+    let conflict = format!("{text}  TV07: {{display_name: Other, github: other, aliases: [ſdev]}}");
+    assert!(matches!(
+        Directory::from_text(&conflict),
+        Err(MembersError::Ambiguous)
+    ));
+}
+
+#[test]
 fn rejects_invalid_logins() {
     for login in [
         r#""""#,
@@ -142,6 +189,8 @@ fn rejects_invalid_logins() {
         "a_b",
         "đev",
         "true",
+        "yes",
+        "0x1e",
         "123",
         "2025-01-01",
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
