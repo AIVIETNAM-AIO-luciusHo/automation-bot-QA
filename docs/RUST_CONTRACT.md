@@ -161,3 +161,9 @@ Tester độc lập (SHA `d55bdb1`) FAIL đúng một ca, Owner chọn merge và
 Rust chỉ đọc `TASK-1`, phát `UNCLOSED_COMMENT` và `COMMENTED_TASK` tại
 dòng 2. Test hồi quy cũng kiểm tra biến thể comment đóng cùng dòng
 ``<!-- - Owner: ` -->``, chỉ phát `COMMENTED_TASK` tại dòng 2.
+
+## Lỗi đã biết của bộ quét Rust sau R2b (chưa sửa)
+Tester độc lập (SHA `9422430`) FAIL hai ca cực hiếm; Owner chọn merge và ghi nhận (hành vi MONG MUỐN nêu bên dưới):
+1. `<!-- note -->    <!--` rồi dòng trống và `## TASK-1: visible`: `<!--` sau 4 dấu cách nằm trong code thụt lề, chỉ đọc `TASK-1`, không cảnh báo. Hiện Rust báo `UNCLOSED_COMMENT` và `COMMENTED_TASK` ở dòng 1 và mất `TASK-1`.
+2. `<!-- note -->` ngay trước một code span nhiều dòng chứa `<!-- - Owner: literal -->`: comment trong code span là literal, không có `COMMENTED_TASK`. Hiện Rust báo sai dòng 2 (Python cũng sai).
+Cả hai cần comment đóng ngay trước cấu trúc code trên cùng dòng; nên thêm vào fuzz khi làm R4.
