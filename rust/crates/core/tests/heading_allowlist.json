@@ -4,5 +4,7 @@
   "comment-open-in-prose-debt": "Giữ dấu mở giữa văn xuôi trên cùng dòng và đọc task tiếp theo.",
   "comment-unclosed": "Comment chưa đóng chứa task tạo một COMMENTED_TASK tại dòng mở, cùng vị trí với UNCLOSED_COMMENT.",
   "fence-four-space-indent-debt": "Bốn dấu cách mở code thụt lề, heading bên dưới vẫn có hiệu lực.",
+  "mixed-formats-errors": "Giữ nguyên backslash của pipe thoát trong code span ở tiêu đề bảng.",
+  "table-multibacktick-span-debt": "Giữ pipe trong code span nhiều backtick và đọc đủ các ô.",
   "tilde-separated-heading-debt": "Dấu phân cách ~ tạo lỗi MALFORMED_ID tại dòng heading."
 }

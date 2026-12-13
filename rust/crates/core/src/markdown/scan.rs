@@ -1,8 +1,11 @@
-use std::collections::HashMap;
+use std::ops::Range;
 
-use super::{comment_task_data, diagnostic, heading};
+use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+
+use super::{comment_task_data, diagnostic};
 use crate::{Diagnostic, Level};
 
+#[derive(Clone)]
 pub(super) struct Line {
     pub number: usize,
     pub text: String,
@@ -11,6 +14,13 @@ pub(super) struct Line {
 }
 
 impl Line {
+    pub fn block_syntax(&self) -> Option<&str> {
+        let body = self.syntax.trim_start_matches(' ');
+        // A paragraph continuation can retain indentation even though it is
+        // not a code block. Bot headings and tables still start at block indent.
+        (self.syntax.len() - body.len() < 4 && !body.starts_with('\t')).then_some(body)
+    }
+
     fn push(&mut self, text: &str, code: bool) {
         self.text.push_str(text);
         if code {
@@ -21,211 +31,293 @@ impl Line {
     }
 }
 
-fn indent(line: &str) -> Option<&str> {
-    let rest = line.trim_start_matches(' ');
-    (line.len() - rest.len() < 4 && !rest.starts_with('\t')).then_some(rest)
+// Split the original text at delimiters visible in the scanner's byte-aligned syntax.
+pub(super) fn split_visible<'a>(
+    text: &'a str,
+    syntax: &'a str,
+    delimiter: impl Fn(char) -> bool + 'a,
+) -> impl Iterator<Item = &'a str> {
+    let mut start = 0;
+    syntax
+        .match_indices(delimiter)
+        .chain(std::iter::once((text.len(), "")))
+        .map(move |(end, separator)| {
+            let part = &text[start..end];
+            start = end + separator.len();
+            part
+        })
 }
 
-fn fence(line: &str) -> Option<(u8, usize, &str)> {
-    let byte = *line.as_bytes().first()?;
-    let length = line.bytes().take_while(|c| *c == byte).count();
-    (matches!(byte, b'`' | b'~') && length >= 3).then(|| (byte, length, &line[length..]))
-}
-
-fn opener(line: &str) -> Option<(u8, usize)> {
-    let (byte, length, info) = fence(line)?;
-    (byte != b'`' || !info.contains('`')).then_some((byte, length))
-}
-
-fn escaped(line: &str, at: usize) -> bool {
-    line.as_bytes()[..at]
-        .iter()
-        .rev()
-        .take_while(|&&b| b == b'\\')
-        .count()
-        % 2
-        == 1
-}
-
-fn paragraph_boundary(line: &str) -> bool {
-    if line.trim().is_empty() {
-        return true;
+pub(super) fn unescape_pipes(text: &str, syntax: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut start = 0;
+    for (at, _) in syntax.match_indices(r"\|") {
+        result.push_str(&text[start..at]);
+        start = at + 1;
     }
-    let Some(line) = indent(line) else {
-        return false;
-    };
-    let marker = line.chars().next().unwrap_or_default();
-    let underline = matches!(marker, '-' | '=')
-        && line
-            .trim_end_matches([' ', '\t'])
-            .chars()
-            .all(|c| c == marker);
-    let thematic_break = matches!(marker, '-' | '*' | '_')
-        && line.chars().filter(|c| *c == marker).count() >= 3
-        && line.chars().all(|c| c == marker || matches!(c, ' ' | '\t'));
-    let numbered_item = line.strip_prefix('1').is_some_and(|tail| {
-        tail.strip_prefix(['.', ')'])
-            .is_some_and(|body| body.starts_with([' ', '\t']))
-    });
-    underline
-        || thematic_break
-        || numbered_item
-        || opener(line).is_some()
-        || heading(line).is_some_and(|(_, has_space, _)| has_space)
-        || line.starts_with('>')
-        || line
-            .strip_prefix(['-', '+', '*'])
-            .is_some_and(|tail| tail.starts_with([' ', '\t']))
+    result.push_str(&text[start..]);
+    result
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Region {
+    Text,
+    InlineCode,
+    IndentedCode,
+    FencedCode,
+    Comment,
+}
+
+struct Regions {
+    bytes: Vec<Region>,
+    unclosed_fences: Vec<usize>,
+}
+
+impl Regions {
+    fn parse(text: &str) -> Self {
+        let mut bytes = vec![Region::Text; text.len()];
+        let mut unclosed_fences = Vec::new();
+        let mut fenced = None;
+
+        // GFM would split a row at pipes before parsing inline code. Bot tables
+        // split at visible pipes after code spans have been identified.
+        for (event, range) in Parser::new(text).into_offset_iter() {
+            match event {
+                Event::Code(_) => bytes[range].fill(Region::InlineCode),
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Indented)) => {
+                    bytes[line_start(text, range.start)..range.end].fill(Region::IndentedCode);
+                }
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
+                    bytes[line_start(text, range.start)..range.end].fill(Region::FencedCode);
+                    let opening_end =
+                        range.start + text[range.start..].find('\n').unwrap_or(range.len());
+                    fenced = Some((range.start, opening_end + 1));
+                }
+                Event::Text(_) if fenced.is_some() => {
+                    if let Some((_, content_end)) = &mut fenced {
+                        *content_end = range.end;
+                    }
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    // The closing delimiter belongs to the block range but
+                    // emits no Text event. A fence may also end with its
+                    // list or blockquote, before the document ends.
+                    if let Some((start, content_end)) = fenced.take() {
+                        let explicit_close =
+                            range.end > content_end && text.as_bytes()[range.end - 1] != b'\n';
+                        if !explicit_close && text[range.end..].trim().is_empty() {
+                            unclosed_fences.push(start);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self {
+            bytes,
+            unclosed_fences,
+        }
+    }
+}
+
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |newline| newline + 1)
+}
+
+fn escaped(prefix: &str) -> bool {
+    prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
+}
+
+fn code_ranges(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    Parser::new(text)
+        .into_offset_iter()
+        .filter_map(|(event, range)| match event {
+            Event::Code(_) | Event::Start(Tag::CodeBlock(_)) => Some(range),
+            _ => None,
+        })
+}
+
+fn fence_marker(line: &str) -> Option<(u8, usize, &str)> {
+    let body = line.trim_start_matches(' ');
+    if line.len() - body.len() >= 4 {
+        return None;
+    }
+    let marker = *body.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let count = body.bytes().take_while(|&byte| byte == marker).count();
+    (count >= 3).then(|| (marker, count, &body[count..]))
 }
 
 pub(super) fn scan(text: &str) -> (Vec<Line>, Vec<Diagnostic>) {
     let text = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
-        .replace("\r\n", "\n");
-    let rows: Vec<_> = text
-        .split_terminator([
-            '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
-        ])
+        .replace("\r\n", "\n")
+        .replace(
+            [
+                '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+            ],
+            "\n",
+        );
+    let starts: Vec<_> = std::iter::once(0)
+        .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
+    let number = |at| starts.partition_point(|&start| start <= at);
+    let mut bytes = vec![Region::Text; text.len()];
+    let mut diagnostics = Vec::new();
+    let mut projected = String::with_capacity(text.len() + 1);
+    let mut source = Vec::with_capacity(text.len() + 1);
+    let mut codes = code_ranges(&text).peekable();
+    let mut closes = text.match_indices("-->").map(|(at, _)| at).peekable();
+    let mut covered = 0;
+    let mut exposed_fence = None;
+    let mut fence_end = 0;
 
-    // Index exact-length backtick runs within each paragraph for bounded lookahead.
-    // Backslashes can escape an opener, but have no special meaning inside code.
-    let mut ticks: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
-    let mut block_ends = vec![rows.len(); rows.len()];
-    let mut block_end = rows.len();
-    for (row, line) in rows.iter().enumerate().rev() {
-        block_ends[row] = if indent(line)
-            .and_then(heading)
-            .is_some_and(|(_, spaced, _)| spaced)
-        {
-            row + 1
-        } else {
-            block_end
-        };
-        if paragraph_boundary(line) {
-            block_end = row;
+    for (row, line) in text.split_inclusive('\n').enumerate() {
+        let start = starts[row];
+        let line_end = start + line.len();
+        let output_start = projected.len();
+        if let Some((marker, count)) = exposed_fence {
+            if fence_marker(line).is_some_and(|(byte, len, tail)| {
+                byte == marker && len >= count && tail.trim_matches([' ', '\t', '\n']).is_empty()
+            }) {
+                exposed_fence = None;
+                fence_end = line_end;
+            }
+            projected.push_str(line);
+            source.extend(start..line_end);
+            continue;
+        }
+        let mut cursor = start.max(covered.min(line_end));
+        let mut changed = cursor != start;
+        let mut has_text = false;
+        for (offset, _) in line.match_indices("<!--") {
+            let at = start + offset;
+            if at < cursor {
+                continue;
+            }
+            let prefix = &text[cursor..at];
+            projected.push_str(prefix);
+            source.extend(cursor..at);
+            cursor = at;
+            has_text |= !prefix.trim().is_empty();
+
+            while codes.peek().is_some_and(|range| range.end <= at) {
+                codes.next();
+            }
+            let original_code = codes.peek().is_some_and(|range| {
+                range.contains(&at)
+                    && range.start >= fence_end
+                    && bytes[range.start] != Region::Comment
+            });
+            let visible = &projected[output_start..];
+            let in_code = if changed && (visible.contains('`') || fence_marker(visible).is_some()) {
+                // Only the line joined by a removal can expose a new opener.
+                let local = format!("{visible}{}", &text[at..line_end]);
+                code_ranges(&local).any(|range| range.contains(&visible.len()))
+                    || (original_code && codes.peek().unwrap().start < start)
+            } else {
+                original_code
+            };
+            if in_code {
+                continue;
+            }
+            while closes.peek().is_some_and(|&close| close < at + 4) {
+                closes.next();
+            }
+            let close = closes.peek().copied();
+            if escaped(visible) || (has_text && close.is_none_or(|close| close >= line_end)) {
+                // Keep literal openers from changing the projected Markdown's HTML blocks.
+                projected.push('!');
+                source.push(at);
+                cursor += 1;
+                changed = true;
+                continue;
+            }
+
+            let end = close.map_or(text.len(), |at| at + 3);
+            let opening_line = Some(row + 1);
+            if close.is_none() {
+                diagnostics.push(diagnostic("UNCLOSED_COMMENT", Level::Error, opening_line));
+            }
+            if text[at + 4..close.unwrap_or(end)]
+                .lines()
+                .any(comment_task_data)
+            {
+                diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, opening_line));
+            }
+            bytes[at..end].fill(Region::Comment);
+            covered = end;
+            cursor = end.min(line_end);
+            changed = true;
+        }
+        projected.push_str(&text[cursor..line_end]);
+        source.extend(cursor..line_end);
+        if cursor == line_end && line.ends_with('\n') {
+            projected.push('\n');
+            source.push(line_end - 1);
+        }
+
+        if changed {
+            let visible = projected[output_start..].trim_end_matches('\n');
+            if let Some((marker, count, tail)) = fence_marker(visible) {
+                if marker != b'`' || !tail.contains('`') {
+                    exposed_fence = Some((marker, count));
+                }
+            }
         }
     }
-    for (row, line) in rows.iter().enumerate() {
-        let mut at = 0;
-        while let Some(start) = line[at..].find('`') {
-            at += start;
-            let length = line[at..].bytes().take_while(|&b| b == b'`').count();
-            ticks.entry(length).or_default().push((row, at));
-            at += length;
+    // A final newline distinguishes an implicit EOF from a closing fence.
+    projected.push('\n');
+    source.push(text.len());
+    let regions = Regions::parse(&projected);
+
+    for start in regions.unclosed_fences {
+        diagnostics.push(diagnostic(
+            "UNCLOSED_FENCE",
+            Level::Error,
+            Some(number(source[start])),
+        ));
+    }
+    for (at, region) in source
+        .into_iter()
+        .zip(regions.bytes)
+        .take_while(|(at, _)| *at < text.len())
+    {
+        if bytes[at] != Region::Comment {
+            bytes[at] = region;
         }
     }
 
     let mut lines = Vec::new();
-    let mut diagnostics = Vec::new();
-    let mut open_fence: Option<(u8, usize, usize)> = None;
-    let mut inline_end = None;
-    let mut comment: Option<(usize, bool)> = None;
-
-    for (row, raw) in rows.into_iter().enumerate() {
-        let number = row + 1;
-        if let Some((byte, length, _)) = open_fence {
-            if indent(raw).and_then(fence).is_some_and(|(b, n, tail)| {
-                b == byte && n >= length && tail.trim_matches([' ', '\t']).is_empty()
-            }) {
-                open_fence = None;
-            }
+    for (row, raw) in text.split_terminator('\n').enumerate() {
+        let start = starts[row];
+        let mask = &bytes[start..start + raw.len()];
+        if mask.contains(&Region::FencedCode)
+            || (raw.is_empty() && bytes.get(start) == Some(&Region::FencedCode))
+        {
             continue;
         }
         let mut line = Line {
-            number,
+            number: row + 1,
             text: String::new(),
             syntax: String::new(),
         };
-        if comment.is_none() && inline_end.is_none() {
-            let Some(rest) = indent(raw) else {
-                line.push(raw, true);
-                lines.push(line);
-                continue;
-            };
-            if let Some((byte, length)) = opener(rest) {
-                open_fence = Some((byte, length, number));
-                continue;
+        for (at, ch) in raw.char_indices() {
+            let region = mask[at];
+            if region != Region::Comment {
+                line.push(
+                    &raw[at..at + ch.len_utf8()],
+                    matches!(region, Region::InlineCode | Region::IndentedCode),
+                );
             }
         }
-
-        let mut at = 0;
-        let mut removed_comment = false;
-        let last_comment_end = raw.rfind("-->");
-        let first_token = raw.len() - raw.trim_start().len();
-        while at < raw.len() || comment.is_some() {
-            if let Some((start, has_task)) = &mut comment {
-                removed_comment = true;
-                let Some(end) = raw[at..].find("-->") else {
-                    *has_task = *has_task || comment_task_data(&raw[at..]);
-                    break;
-                };
-                if *has_task || comment_task_data(&raw[at..at + end]) {
-                    diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, Some(*start)));
-                }
-                comment = None;
-                at += end + 3;
-                let tail = &raw[at..];
-                if let Some(rest) = indent(tail) {
-                    let spaces = line.syntax.len() + tail.len() - rest.len();
-                    if spaces < 4 && line.syntax.bytes().all(|b| b == b' ') {
-                        if let Some((byte, length)) = opener(rest) {
-                            open_fence = Some((byte, length, number));
-                            break;
-                        }
-                    }
-                }
-            } else if let Some((end_row, end_at)) = inline_end {
-                if row < end_row {
-                    line.push(&raw[at..], true);
-                    break;
-                }
-                line.push(&raw[at..end_at], true);
-                at = end_at;
-                inline_end = None;
-            } else if raw[at..].starts_with("<!--")
-                && !escaped(raw, at)
-                && (at == first_token || last_comment_end.is_some_and(|end| end >= at + 4))
-            {
-                comment = Some((number, false));
-                at += 4;
-            } else if raw[at..].starts_with('`') {
-                if escaped(raw, at) {
-                    line.push("`", false);
-                    at += 1;
-                    continue;
-                }
-                let length = raw[at..].bytes().take_while(|&b| b == b'`').count();
-                if let Some(runs) = ticks.get(&length) {
-                    let next = runs.partition_point(|&pos| pos < (row, at + length));
-                    if let Some(&(end_row, end_at)) = runs.get(next) {
-                        if end_row < block_ends[row] {
-                            inline_end = Some((end_row, end_at + length));
-                            continue;
-                        }
-                    }
-                }
-                line.push(&raw[at..at + length], false);
-                at += length;
-            } else {
-                let end = raw[at..].find(['<', '`']).map_or(raw.len(), |n| at + n);
-                let end = if end == at { at + 1 } else { end };
-                line.push(&raw[at..end], false);
-                at = end;
-            }
-        }
-        if !removed_comment || !line.text.trim().is_empty() {
+        let touched_comment = mask.contains(&Region::Comment)
+            || bytes.get(start + raw.len()) == Some(&Region::Comment);
+        if !touched_comment || !line.text.trim().is_empty() {
             lines.push(line);
-        }
-    }
-    if let Some((_, _, start)) = open_fence {
-        diagnostics.push(diagnostic("UNCLOSED_FENCE", Level::Error, Some(start)));
-    }
-    if let Some((start, has_task)) = comment {
-        diagnostics.push(diagnostic("UNCLOSED_COMMENT", Level::Error, Some(start)));
-        if has_task {
-            diagnostics.push(diagnostic("COMMENTED_TASK", Level::Warning, Some(start)));
         }
     }
     (lines, diagnostics)

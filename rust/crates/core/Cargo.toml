@@ -8,6 +8,7 @@ workspace = true
 
 [dependencies]
 caseless = "0.2"
+pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 unicode-normalization = "0.1"

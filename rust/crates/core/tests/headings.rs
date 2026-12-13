@@ -6,25 +6,6 @@ const CASES: &str = include_str!("../../../../golden/cases.json");
 const EXPECTED: &str = include_str!("../../../../golden/expected.json");
 const ALLOWLIST: &str = include_str!("heading_allowlist.json");
 
-// Các ca có bảng hoạt động hoặc backlog thuộc R2b. Bảng ẩn trong comment
-// vẫn thuộc R2a vì chỉ cần kiểm tra cảnh báo của bộ quét.
-const R2B: &[&str] = &[
-    "table-vietnamese-assignments",
-    "table-inline-code-pipe",
-    "table-escaped-pipe",
-    "table-multibacktick-span-debt",
-    "table-nfd-header",
-    "backlog-section-7",
-    "mixed-formats-errors",
-    "table_without_separator",
-    "separator_single_dash_aligned",
-    "separator_two_dashes",
-    "table_without_leading_pipe",
-    "blank_line_splits_table",
-    "orphan_row_different_width",
-    "orphan_row_single_cell",
-];
-
 fn parse_case(case: &Value) -> (Vec<Task>, Vec<Diagnostic>) {
     parse_markdown(
         case["markdown"].as_str().unwrap(),
@@ -40,22 +21,17 @@ fn snapshot(diagnostics: &[Diagnostic]) -> Vec<Value> {
 }
 
 #[test]
-fn heading_golden() {
+fn parse_golden() {
     let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
     let expected: Vec<Value> = serde_json::from_str(EXPECTED).unwrap();
     let allowlist: BTreeMap<String, String> = serde_json::from_str(ALLOWLIST).unwrap();
     assert_eq!(cases.len(), expected.len());
 
     let mut matched = 0;
-    let mut skipped = Vec::new();
     let mut intentional = 0;
     for (case, expected) in cases.iter().zip(expected) {
         assert_eq!(case["name"], expected["name"]);
         let name = case["name"].as_str().unwrap();
-        if R2B.contains(&name) {
-            skipped.push(name);
-            continue;
-        }
         if allowlist.contains_key(name) {
             intentional += 1;
             continue;
@@ -70,6 +46,7 @@ fn heading_golden() {
                 !matches!(
                     d["code"].as_str().unwrap(),
                     "MEMBERS_ERROR"
+                        | "NO_ASSIGNEE"
                         | "UNKNOWN_MEMBER"
                         | "UNKNOWN_LOGIN"
                         | "INVALID_LOGIN"
@@ -91,11 +68,7 @@ fn heading_golden() {
         matched += 1;
     }
     assert_eq!(intentional, allowlist.len());
-    assert_eq!(skipped.len(), R2B.len());
-    println!(
-        "{matched} ca khớp, {intentional} ca allowlist, {} ca R2b bỏ qua",
-        skipped.len()
-    );
+    println!("{matched} ca khớp, {intentional} ca allowlist, 0 ca bỏ qua");
 }
 
 fn positions(diagnostics: &[Diagnostic]) -> Vec<(&str, Option<usize>)> {
@@ -108,6 +81,7 @@ fn positions(diagnostics: &[Diagnostic]) -> Vec<(&str, Option<usize>)> {
 #[test]
 fn allowlisted_cases_follow_rust_contract() {
     let cases: Vec<Value> = serde_json::from_str(CASES).unwrap();
+    let expected: Vec<Value> = serde_json::from_str(EXPECTED).unwrap();
     let allowlist: BTreeMap<String, String> = serde_json::from_str(ALLOWLIST).unwrap();
     for (name, reason) in allowlist {
         assert!(!reason.trim().is_empty(), "{name}");
@@ -129,6 +103,20 @@ fn allowlisted_cases_follow_rust_contract() {
                 vec![("UNCLOSED_COMMENT", Some(3)), ("COMMENTED_TASK", Some(3))],
             ),
             "fence-four-space-indent-debt" => (&["TASK-001", "TASK-002"][..], "", vec![]),
+            "mixed-formats-errors" => {
+                let mut expected = expected.iter().find(|c| c["name"] == name).unwrap().clone();
+                expected["tasks"][1]["title"] = json!(r"DB `a\|b`");
+                assert_eq!(serde_json::to_value(&tasks).unwrap(), expected["tasks"]);
+                assert_eq!(json!(snapshot(&diagnostics)), expected["diagnostics"]);
+                continue;
+            }
+            "table-multibacktick-span-debt" => {
+                assert_eq!(tasks[0].title, "DB ``a|b``");
+                assert_eq!(tasks[0].assignees, ["TV01"]);
+                assert_eq!(tasks[0].labels, ["backend"]);
+                assert_eq!(tasks[0].acceptance_criteria, ["x"]);
+                (&["T01"][..], "", vec![])
+            }
             "tilde-separated-heading-debt" => {
                 (&["TASK-001"][..], "", vec![("MALFORMED_ID", Some(3))])
             }
@@ -310,4 +298,246 @@ fn fence_can_open_after_a_multiline_comment_closes() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let ids: Vec<_> = tasks.iter().map(|task| task.id.as_str()).collect();
     assert_eq!(ids, ["TASK-001", "TASK-003"]);
+}
+
+#[test]
+fn heading_after_comment_cannot_consume_backticks_in_the_next_comment() {
+    for prefix in ["<!-- ghi chú -->", "<!-- ghi chú\nnhiều dòng\n-->"] {
+        let heading_line = prefix.lines().count();
+        for (suffix, unclosed) in [
+            ("<!-- `\n## TASK-2: Phải ẩn", true),
+            ("<!-- - Owner: ` -->", false),
+        ] {
+            let input = format!("{prefix}## TASK-1: Tiêu đề `\n{suffix}");
+            let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+            assert_eq!(tasks.len(), 1, "{input}");
+            assert_eq!(tasks[0].id, "TASK-1");
+            assert_eq!(tasks[0].title, "Tiêu đề `");
+            let comment_line = Some(heading_line + 1);
+            let mut expected = Vec::new();
+            if unclosed {
+                expected.push(("UNCLOSED_COMMENT", comment_line));
+            }
+            expected.push(("COMMENTED_TASK", comment_line));
+            assert_eq!(positions(&diagnostics), expected, "{input}");
+        }
+    }
+}
+
+#[test]
+fn table_deliverable_keeps_list_separators_inside_code_spans() {
+    let input = "| ID | Công việc | Deliverable |\n\
+                 |---|---|---|\n\
+                 | T01 | A | ``a,b<br>c|d``<br>x |\n\
+                 | T02 | B | một,`β;γ,δ`;hai<br>một |";
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(tasks[0].acceptance_criteria, ["``a,b<br>c|d``", "x"]);
+    assert_eq!(tasks[1].acceptance_criteria, ["một", "`β;γ,δ`", "hai"]);
+}
+
+#[test]
+fn table_owner_keeps_multibacktick_literal() {
+    let input = "| ID | Title | Owner |\n|---|---|---|\n| T01 | A | ``A;B<br>C|D``<br>TV01 |";
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].assignees, ["``A;B<br>C|D``", "TV01"]);
+}
+
+#[test]
+fn table_fields_preserve_code_and_process_visible_delimiters() {
+    for ticks in ["`", "``", "```"] {
+        let literal = format!(r"{ticks}α;β,γ<br>C\|D|E{ticks}");
+        let values = format!(r"{literal},x;y<BR />z\|w");
+        let input = format!(
+            "| ID | Title | Owner | Reviewer | Labels | GitHub | Depends on | Deliverable | Description | Epic |\n\
+             |---|---|---|---|---|---|---|---|---|---|\n\
+             | T01 | {literal} | {values} | {values} | {values} | {values} | {values} | {values} | {values} | A  {ticks}B  C{ticks}  D |"
+        );
+        let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(tasks.len(), 1);
+        let task = &tasks[0];
+        let expected = [literal.as_str(), "x", "y", "z|w"];
+        for items in [
+            &task.assignees,
+            &task.collaborators,
+            &task.labels,
+            &task.github,
+            &task.dependencies,
+            &task.acceptance_criteria,
+        ] {
+            assert_eq!(items, &expected);
+        }
+        assert_eq!(task.title, literal);
+        assert_eq!(task.description, format!("{literal},x;y\nz|w"));
+        assert_eq!(task.epic, format!("A {ticks}B  C{ticks} D"));
+    }
+}
+
+#[test]
+fn tables_use_visible_rows_and_report_skipped_columns() {
+    let input = r#"<!--
+| ID | Công việc |
+|---|---|
+| T01 | Ẩn trong comment |
+-->
+```md
+| ID | Công việc |
+|---|---|
+| T02 | Ẩn trong fence |
+```
+| ID | Công việc | Mô tả | Owner | Deliverable | Trạng thái | Cột lạ | Assignee |
+|---|---|---|---|---|---|---|---|
+| T03 | Hiện | A <BR/> B ``<br> a|b`` | | x<br/>y | Mới | Bỏ | Bỏ |
+| T04 | | | | | | | |
+| T05 | Thiếu ô |
+
+## TASK-6: Hiện
+
+| ID | Công việc |
+|---|---|
+| task-6 | Trùng |
+"#;
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert_eq!(
+        tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["T03", "TASK-6"]
+    );
+    let task = &tasks[0];
+    assert_eq!(task.description, "A \n B ``<br> a|b``");
+    assert!(task.assignees.is_empty());
+    assert_eq!(task.acceptance_criteria, ["x", "y"]);
+    assert_eq!(
+        positions(&diagnostics),
+        [
+            ("COMMENTED_TASK", Some(1)),
+            ("UNKNOWN_COLUMN", Some(11)),
+            ("INVALID_TASK", Some(14)),
+            ("ROW_MISMATCH", Some(15)),
+            ("DUPLICATE_ID", Some(21)),
+        ]
+    );
+    let warning = diagnostics[1].message.as_deref().unwrap();
+    for name in ["Trạng thái", "Cột lạ", "Assignee"] {
+        assert!(warning.contains(name), "{warning}");
+    }
+}
+
+#[test]
+fn comment_closers_preserve_indentation_of_visible_markdown() {
+    for prefix in ["<!-- ghi chú -->", "<!-- ghi chú\n-->"] {
+        let input = format!(
+            "Văn xuôi\n{prefix}    ## TASK-1: Ẩn\n\nVăn xuôi\n{prefix}    | ID | Title |\n    |---|---|\n    | T02 | Ẩn |\n\n## TASK-3: Hiện"
+        );
+        let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["TASK-3"]
+        );
+    }
+}
+
+#[test]
+fn multiple_comments_on_one_line_preserve_visible_table_cells_and_code() {
+    let input = "| ID | Title | Deliverable |\n\
+                 |---|---|---|\n\
+                 | T01 | <!-- ghi chú -->``a|b <!-- literal -->`` <!-- ghi chú --> | ``x;y<br>z``<br>m |";
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0].title, "``a|b <!-- literal -->``");
+    assert_eq!(tasks[0].acceptance_criteria, ["``x;y<br>z``", "m"]);
+}
+
+#[test]
+fn block_code_inside_containers_masks_tasks_and_comment_markers() {
+    for fence in ["~~~", "```"] {
+        let input = format!(
+            "- Ghi chú\n  {fence}md\n  <!--\n  ## TASK-1: Ẩn\n  {fence}\n\n\
+             > {fence}\n> <!--\n> | ID | Title |\n> |---|---|\n> | T02 | Ẩn |\n> {fence}\n\n\
+             - Ghi chú\n\n      ## TASK-3: Ẩn\n      <!--\n\n\
+             >     <!--\n>     ## TASK-4: Ẩn\n\n## TASK-5: Hiện"
+        );
+        let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(
+            tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            ["TASK-5"]
+        );
+    }
+}
+
+#[test]
+fn prose_comment_opener_cannot_hide_code_in_the_next_block() {
+    let input = "Văn xuôi <!-- literal\n\n```\n## TASK-1: Ẩn\n-->\n```\n## TASK-2: Hiện";
+    let (tasks, diagnostics) = parse_markdown(input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(
+        tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["TASK-2"]
+    );
+}
+
+#[test]
+fn large_table_preserves_rows_with_inline_comments() {
+    use std::fmt::Write;
+
+    let mut input = String::from("| ID | Title |\n| --- | --- |\n");
+    for row in 1..=10_000 {
+        writeln!(input, "| T{row} | <!-- ghi chú --> Tiêu đề {row} |").unwrap();
+    }
+    input.push_str("\n<!-- note -->    ## TASK-001: Ẩn\n\n## TASK-002: Hiện\n");
+
+    let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(tasks.len(), 10_001);
+    assert_eq!(tasks.last().unwrap().id, "TASK-002");
+    for (row, task) in (1..=10_000).zip(&tasks) {
+        assert_eq!(task.id, format!("T{row}"));
+        assert_eq!(task.title, format!("Tiêu đề {row}"));
+    }
+}
+
+#[test]
+fn comment_scanning_scales_for_tables_and_headings() {
+    use std::fmt::Write;
+    use std::time::{Duration, Instant};
+
+    for kind in ["bảng liền", "bảng có khoảng trắng", "heading xen comment"] {
+        let measure = |count| {
+            let mut input = if kind.starts_with("bảng") {
+                String::from("| ID | Title |\n| --- | --- |\n")
+            } else {
+                String::new()
+            };
+            for row in 1..=count {
+                match kind {
+                    "bảng liền" => writeln!(input, "| T{row} | <!-- ghi chú -->A |"),
+                    "bảng có khoảng trắng" => {
+                        writeln!(input, "| T{row} | <!-- ghi chú --> A |")
+                    }
+                    _ => writeln!(input, "<!-- ghi chú -->## TASK-{row}: A\n<!-- ghi chú -->"),
+                }
+                .unwrap();
+            }
+            let start = Instant::now();
+            let (tasks, diagnostics) = parse_markdown(&input, "tasks.md");
+            let elapsed = start.elapsed();
+            assert!(diagnostics.is_empty(), "{kind}: {diagnostics:?}");
+            assert_eq!(tasks.len(), count);
+            assert!(tasks.iter().all(|task| task.title == "A"), "{kind}");
+            elapsed
+        };
+
+        // Lấy mẫu tốt nhất để giảm ảnh hưởng của việc chạy test song song.
+        let small = (0..3).map(|_| measure(2_500)).min().unwrap();
+        let large = (0..3).map(|_| measure(10_000)).min().unwrap();
+        assert!(large < Duration::from_secs(2), "{kind}: {large:?}");
+        assert!(large < small * 8, "{kind}: {small:?} → {large:?}");
+        println!("{kind}: {small:?} → {large:?}");
+    }
 }

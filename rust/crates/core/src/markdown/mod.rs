@@ -1,5 +1,6 @@
 mod decimal;
 mod scan;
+mod table;
 
 use std::collections::{HashMap, HashSet};
 
@@ -19,7 +20,13 @@ fn diagnostic(code: &str, level: Level, line: Option<usize>) -> Diagnostic {
         }
         "UNKNOWN_FIELD" => "Tên trường không nhận diện được, đã bỏ qua.",
         "UNKNOWN_PRIORITY" => "Mức ưu tiên không nhận diện được, đã bỏ qua.",
-        "INVALID_TASK" => "ID, tiêu đề hoặc Epic vượt giới hạn độ dài.",
+        "INVALID_TASK" => "ID, tiêu đề hoặc Epic có độ dài không hợp lệ.",
+        "ORPHAN_TABLE_ROW" => "Dòng bảng nằm ngoài bảng task, đã bỏ qua.",
+        "NOT_TASK_TABLE" => "Bảng không có cột mã hoặc tên công việc, đã bỏ qua.",
+        "NOT_STANDARD_TABLE" => "Bảng thiếu hoặc sai dòng phân cách.",
+        "MISSING_COLUMN" => "Bảng thiếu cột mã hoặc tên công việc.",
+        "ROW_MISMATCH" => "Số ô trong dòng khác số cột của bảng.",
+        "MISSING_ID" => "Dòng thiếu mã task ổn định.",
         "DUPLICATE_ID" => "ID task bị trùng.",
         "NO_TASKS" => "Không tìm thấy task nào trong tệp.",
         _ => unreachable!(),
@@ -157,9 +164,11 @@ fn replace_breaks(mut text: &str, mut syntax: &str) -> String {
     result
 }
 
-fn list(text: &str) -> Vec<String> {
+fn list(text: &str, syntax: &str) -> Vec<String> {
+    let text = replace_breaks(text, syntax);
+    let syntax = replace_breaks(syntax, syntax);
     let mut seen = HashSet::new();
-    text.split([',', ';', '\n'])
+    scan::split_visible(&text, &syntax, |c| matches!(c, ',' | ';' | '\n'))
         .map(str::trim)
         .filter(|part| !part.is_empty() && seen.insert(*part))
         .map(str::to_owned)
@@ -175,11 +184,12 @@ enum Mode {
     Other,
 }
 
+#[derive(Default)]
 struct Section {
     id: String,
     title: String,
     line: usize,
-    fields: HashMap<&'static str, String>,
+    fields: HashMap<&'static str, (String, String)>,
     description: Vec<scan::Line>,
     acceptance: Vec<String>,
     mode: Mode,
@@ -187,12 +197,21 @@ struct Section {
 
 impl Section {
     fn finish(self, source_file: &str, diagnostics: &mut Vec<Diagnostic>) -> Option<Task> {
-        let get = |key| self.fields.get(key).map_or("", String::as_str);
-        let priority = match fold(get("priority")).as_str() {
+        let get = |key| {
+            self.fields
+                .get(key)
+                .map_or(("", ""), |(text, syntax)| (text.as_str(), syntax.as_str()))
+        };
+        let get_list = |key| {
+            let (text, syntax) = get(key);
+            list(text, syntax)
+        };
+        let (priority, _) = get("priority");
+        let priority = match fold(priority).as_str() {
             "high" | "cao" | "p0" => Some(Priority::High),
             "medium" | "trung binh" | "p1" => Some(Priority::Medium),
             "low" | "thap" | "p2" => Some(Priority::Low),
-            "" if get("priority").trim().is_empty() => None,
+            "" if priority.trim().is_empty() => None,
             _ => {
                 diagnostics.push(diagnostic(
                     "UNKNOWN_PRIORITY",
@@ -202,8 +221,13 @@ impl Section {
                 None
             }
         };
-        let epic = get("epic").split_whitespace().collect::<Vec<_>>().join(" ");
+        let (epic, syntax) = get("epic");
+        let epic = scan::split_visible(epic, syntax, char::is_whitespace)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ");
         if self.id.chars().count() > 64
+            || self.title.is_empty()
             || self.title.chars().count() > 256
             || epic.chars().count() > 100
         {
@@ -217,17 +241,22 @@ impl Section {
             .unzip();
         Some(Task {
             acceptance_criteria: self.acceptance,
-            assignees: list(get("assignees")),
-            collaborators: list(get("collaborators")),
-            dependencies: list(get("depends"))
+            assignees: get_list("assignees"),
+            collaborators: get_list("collaborators"),
+            dependencies: get_list("depends")
                 .into_iter()
                 .filter(|d| !matches!(d.as_str(), "-" | "–" | "—"))
                 .collect(),
-            description: replace_breaks(&description.join("\n"), &syntax.join("\n"))
-                .trim()
-                .to_owned(),
+            description: if description.is_empty() {
+                let (text, syntax) = get("description");
+                replace_breaks(text, syntax).trim().to_owned()
+            } else {
+                replace_breaks(&description.join("\n"), &syntax.join("\n"))
+                    .trim()
+                    .to_owned()
+            },
             epic,
-            github: list(get("github"))
+            github: get_list("github")
                 .into_iter()
                 .map(|login| match login.strip_prefix('@') {
                     Some(name) => name.to_owned(),
@@ -236,7 +265,7 @@ impl Section {
                 .collect(),
             source_reference: self.id.clone(),
             id: self.id,
-            labels: list(get("labels")),
+            labels: get_list("labels"),
             priority,
             source_file: source_file.to_owned(),
             title: self.title,
@@ -247,42 +276,31 @@ impl Section {
 fn collect_section(
     section: Option<Section>,
     source_file: &str,
-    tasks: &mut Vec<Task>,
+    tasks: &mut Vec<(usize, Task)>,
     diagnostics: &mut Vec<Diagnostic>,
-    seen: &mut HashSet<String>,
 ) {
     if let Some(section) = section {
         let line = section.line;
         if let Some(task) = section.finish(source_file, diagnostics) {
-            if seen.insert(task.id.clone()) {
-                tasks.push(task);
-            } else {
-                diagnostics.push(diagnostic("DUPLICATE_ID", Level::Error, Some(line)));
-            }
+            tasks.push((line, task));
         }
     }
 }
 
-/// Parse các task dạng heading, theo thứ tự xuất hiện và đánh số dòng từ 1.
+/// Parse task từ heading và bảng, theo thứ tự xuất hiện và đánh số dòng từ 1.
 pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnostic>) {
-    let (lines, mut diagnostics) = scan::scan(text);
-    let mut tasks = Vec::new();
-    let mut seen = HashSet::new();
+    let (lines, scan_diagnostics) = scan::scan(text);
+    let mut diagnostics = Vec::new();
+    let mut found = Vec::new();
     let mut current = None;
-    for line in lines {
+    for line in &lines {
         let syntax = line.syntax.trim_start_matches(' ');
         let offset = line.syntax.len() - syntax.len();
         let number = Some(line.number);
-        let head = heading(syntax);
+        let head = line.block_syntax().and_then(heading);
         if let Some((depth, spaced, name)) = head {
             if depth == 2 {
-                collect_section(
-                    current.take(),
-                    source_file,
-                    &mut tasks,
-                    &mut diagnostics,
-                    &mut seen,
-                );
+                collect_section(current.take(), source_file, &mut found, &mut diagnostics);
                 if taskish(name) {
                     let valid = syntax.split_once(':').filter(|(prefix, _)| {
                         prefix[2..]
@@ -343,12 +361,13 @@ pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnost
                             | "epic" | "depends"),
                         ) => {
                             let start = offset + body.len() - value.len();
-                            let text = &line.text[start..];
-                            let value = match key {
-                                "priority" | "epic" => text.trim().to_owned(),
-                                _ => replace_breaks(text, &line.syntax[start..]),
-                            };
-                            section.fields.insert(key, value);
+                            section.fields.insert(
+                                key,
+                                (
+                                    line.text[start..].to_owned(),
+                                    line.syntax[start..].to_owned(),
+                                ),
+                            );
                         }
                         Some(_) => (),
                         None => {
@@ -357,7 +376,7 @@ pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnost
                     }
                 }
             }
-            Mode::Description => section.description.push(line),
+            Mode::Description => section.description.push(line.clone()),
             Mode::Acceptance => {
                 if let Some(item) = bullet(body).filter(|item| !item.is_empty()) {
                     let start = offset + body.len() - item.len();
@@ -374,13 +393,19 @@ pub fn parse_markdown(text: &str, source_file: &str) -> (Vec<Task>, Vec<Diagnost
             Mode::Other => (),
         }
     }
-    collect_section(
-        current,
-        source_file,
-        &mut tasks,
-        &mut diagnostics,
-        &mut seen,
-    );
+    collect_section(current, source_file, &mut found, &mut diagnostics);
+    table::parse(&lines, source_file, &mut found, &mut diagnostics);
+    diagnostics.extend(scan_diagnostics);
+    found.sort_by_key(|(line, _)| *line);
+    let mut seen = HashSet::new();
+    let mut tasks = Vec::new();
+    for (line, task) in found {
+        if seen.insert(task.id.to_ascii_uppercase()) {
+            tasks.push(task);
+        } else {
+            diagnostics.push(diagnostic("DUPLICATE_ID", Level::Error, Some(line)));
+        }
+    }
     if tasks.is_empty() {
         diagnostics.push(diagnostic("NO_TASKS", Level::Error, None));
     }

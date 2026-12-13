@@ -135,11 +135,35 @@ tạm. Thời gian tạo fixture và kiểm tra artifact nằm ngoài khoảng �
 `UV_OFFLINE=1 UV_NO_SYNC=1 uv run python tools/make_golden.py`.
 Test pytest sinh vào thư mục tạm và so byte với `golden/expected.json`.
 
-## Lỗi đã biết của bộ quét Rust sau R2a (chưa sửa; sửa cùng R2b)
+## Bộ quét vùng Markdown trong Rust
+
+Rust dùng khoảng byte từ `pulldown-cmark` 0.13 để phân vùng code span, code
+thụt lề, code fence và HTML. Bộ quét giữ quy tắc comment riêng của bot,
+đánh dấu comment trên nguồn và phân tích lại phần Markdown lộ ra khi bỏ
+comment. Cách này giữ số dòng gốc và áp dụng đúng ngữ cảnh cho heading hoặc
+fence xuất hiện sau dấu đóng, kể cả khi còn bốn dấu cách thụt lề.
+
+Parser heading, bảng và trường dùng cùng mặt nạ vùng. Bảng dùng cú pháp phân
+cột của bot. Pipe trong code span là nội dung ô, kể cả với delimiter nhiều
+backtick. Code block trong danh sách và blockquote cũng được che. Fence lồng
+có thể kết thúc khi vùng chứa kết thúc trước phần văn bản tiếp theo.
+
+Đối chiếu golden của lần thay bộ quét này có 68 ca khớp, 8 ca trong allowlist
+hiện có và 0 ca mới vào allowlist.
+
+### Hồi quy từ R2a
 Tester độc lập (SHA `d55bdb1`) FAIL đúng một ca, Owner chọn merge và ghi nhận ở đây:
 ```markdown
 <!-- ghi chú -->## TASK-1: Tiêu đề `
 <!-- `
 ## TASK-2: Phải ẩn
 ```
-Hành vi MONG MUỐN: chỉ đọc `TASK-1`; `UNCLOSED_COMMENT` và `COMMENTED_TASK` ở dòng 2. Hiện Rust đọc cả `TASK-2` vì bộ quét xác định ranh giới heading trước khi bỏ comment đầu dòng, nên backtick ở dòng 2 đóng code span của heading. Biến thể `<!-- - Owner: ` -->` cũng làm mất `COMMENTED_TASK` ở dòng 2. Nguyên nhân gốc: thứ tự xử lý comment so với code span trong cùng một dòng. Cần test hồi quy khi sửa. Rust chưa được nối vào đường chạy thật nên chưa ảnh hưởng người dùng.
+Rust chỉ đọc `TASK-1`, phát `UNCLOSED_COMMENT` và `COMMENTED_TASK` tại
+dòng 2. Test hồi quy cũng kiểm tra biến thể comment đóng cùng dòng
+``<!-- - Owner: ` -->``, chỉ phát `COMMENTED_TASK` tại dòng 2.
+
+## Lỗi đã biết của bộ quét Rust sau R2b (chưa sửa)
+Tester độc lập (SHA `9422430`) FAIL hai ca cực hiếm; Owner chọn merge và ghi nhận (hành vi MONG MUỐN nêu bên dưới):
+1. `<!-- note -->    <!--` rồi dòng trống và `## TASK-1: visible`: `<!--` sau 4 dấu cách nằm trong code thụt lề, chỉ đọc `TASK-1`, không cảnh báo. Hiện Rust báo `UNCLOSED_COMMENT` và `COMMENTED_TASK` ở dòng 1 và mất `TASK-1`.
+2. `<!-- note -->` ngay trước một code span nhiều dòng chứa `<!-- - Owner: literal -->`: comment trong code span là literal, không có `COMMENTED_TASK`. Hiện Rust báo sai dòng 2 (Python cũng sai).
+Cả hai cần comment đóng ngay trước cấu trúc code trên cùng dòng; nên thêm vào fuzz khi làm R4.
