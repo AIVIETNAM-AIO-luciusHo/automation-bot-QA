@@ -143,12 +143,12 @@ fn yaml_unicode_line_breaks_end_comments() {
 #[test]
 fn accepts_yaml_string_logins_and_folds_bare_login_references() {
     let text = "members:
-  TV01: {display_name: An, github: 0o12}
-  TV02: {display_name: Bình, github: 1e3}
-  TV03: {display_name: Chi, github: yEs}
+  TV01: {display_name: An, github: '0o12'}
+  TV02: {display_name: Bình, github: '1e3'}
+  TV03: {display_name: Chi, github: 'yEs'}
   TV04: {display_name: Dũng, github: !!str Kdev}
   TV05: {display_name: Hà, github: sdev}
-  TV06: {display_name: Minh, github: !!str 123}
+  TV06: {display_name: Minh, github: !!str '123'}
 ";
     let directory = Directory::from_text(text).unwrap();
     for (reference, login) in [
@@ -173,15 +173,109 @@ fn accepts_yaml_string_logins_and_folds_bare_login_references() {
 }
 
 #[test]
+fn rejects_implicit_types_in_every_identity_field() {
+    for value in [
+        "0b101",
+        "0xFFFFFFFFFFFFFFFF",
+        "0o7",
+        "012",
+        "1_000",
+        "1:30",
+        "yes",
+        "NO",
+        "on",
+        "oFf",
+        "y",
+        "N",
+        "TRUE",
+        "False",
+        "~",
+        "NuLl",
+        "1e3",
+        "-1.5e-3",
+        ".inf",
+        "+.INF",
+        ".nan",
+        "1:30.5",
+        "2026-01-01",
+        "2026-1-1T2:30:00Z",
+        "<<",
+        "=",
+    ] {
+        for yaml in [
+            format!("members: {{TV01: {{display_name: An, github: {value}}}}}"),
+            format!("members: {{TV01: {{display_name: {value}, github: one}}}}"),
+            format!("members: {{TV01: {{display_name: An, github: one, aliases: [{value}]}}}}"),
+            format!("members: {{{value}: {{display_name: An, github: one}}}}"),
+        ] {
+            assert_eq!(
+                Directory::from_text(&yaml).unwrap_err().code(),
+                "MEMBERS_ERROR",
+                "{yaml}"
+            );
+        }
+
+        let yaml = format!("members: {{'TV01': {{display_name: '{value}', github: 'one', aliases: [\"{value}\"]}}}}");
+        let directory = Directory::from_text(&yaml).unwrap();
+        assert_eq!(directory.resolve_ref(value), Ok("one"), "{value}");
+
+        if value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        {
+            let yaml = format!("members: {{TV01: {{display_name: An, github: '{value}'}}}}");
+            assert_eq!(
+                Directory::from_text(&yaml).unwrap().resolve_ref("TV01"),
+                Ok(value)
+            );
+        }
+    }
+    for yaml in [
+        "members:\n  TV01: {display_name: An, github: }",
+        "members:\n  TV01: {display_name: , github: one}",
+        "members:\n  TV01: {display_name: An, github: !!str 0b101}",
+        "members:\n  TV01:\n    display_name: An\n    github: |-\n      0b101",
+        "members:\n  TV01:\n    display_name: >-\n      An\n    github: one",
+    ] {
+        assert_eq!(
+            Directory::from_text(yaml).unwrap_err().code(),
+            "MEMBERS_ERROR"
+        );
+    }
+}
+
+#[test]
+fn rejects_control_characters_in_yaml_scalars() {
+    for value in [
+        "A\tB",
+        r#""A\tB""#,
+        r#""A\nB""#,
+        r#""A\rB""#,
+        r#""A\0B""#,
+        r#""A\u2028B""#,
+        r#""A\u202eB""#,
+        r#""A\u2066B""#,
+    ] {
+        for yaml in [
+            format!("members: {{TV01: {{display_name: An, github: {value}}}}}"),
+            format!("members: {{TV01: {{display_name: {value}, github: one}}}}"),
+            format!("members: {{TV01: {{display_name: An, github: one, aliases: [{value}]}}}}"),
+            format!("members: {{{value}: {{display_name: An, github: one}}}}"),
+            format!("{MEMBERS}extra: {value}"),
+        ] {
+            assert_eq!(
+                Directory::from_text(&yaml).unwrap_err().code(),
+                "MEMBERS_ERROR",
+                "{yaml:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn rejects_invalid_logins() {
     for login in [
         r#""""#,
-        r#""dev\n""#,
-        r#""dev\r""#,
-        r#""dev\u202e""#,
-        r#""dev\u2066""#,
-        r#""dev\u2028""#,
-        r#""dev\0""#,
         r#"" dev ""#,
         "-dev",
         "dev-",
@@ -205,7 +299,7 @@ fn rejects_invalid_logins() {
 
 #[test]
 fn rejects_blank_and_ambiguous_names() {
-    for alias in [r#""""#, r#"" \u00a0\t ""#] {
+    for alias in [r#""""#, r#"" \u00a0 ""#] {
         let text =
             format!("members: {{TV01: {{display_name: An, github: one, aliases: [{alias}]}}}}");
         assert!(matches!(
@@ -248,7 +342,7 @@ fn resolves_exact_references_and_blocks_the_whole_task() {
             "{reference}"
         );
     }
-    for reference in ["Nguyen An", "Nguyễn Anh", "TV1", "dev-on"] {
+    for reference in ["Nguyen An", "Nguyễn Anh", "TV1", "dev-on", "An\t", "TV01\n"] {
         assert_eq!(
             directory.resolve_ref(reference),
             Err(ReferenceError::UnknownMember)

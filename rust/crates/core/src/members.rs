@@ -85,6 +85,100 @@ fn next_event(parser: &mut Parser<impl Iterator<Item = char>>) -> Result<Event, 
     }
 }
 
+fn digits(value: &str, is_digit: impl Fn(u8) -> bool) -> bool {
+    !value.is_empty() && value.bytes().all(is_digit)
+}
+
+fn plain_non_string(value: &str) -> bool {
+    if matches!(
+        value.to_ascii_lowercase().as_str(),
+        "" | "~" | "null" | "y" | "yes" | "n" | "no" | "true" | "false" | "on" | "off" | "<<" | "="
+    ) {
+        return true;
+    }
+
+    let number = value.strip_prefix(['+', '-']).unwrap_or(value);
+    if matches!(number.to_ascii_lowercase().as_str(), ".inf" | ".nan") {
+        return true;
+    }
+    for (prefix, radix) in [("0b", 2), ("0o", 8), ("0x", 16)] {
+        if number.strip_prefix(prefix).is_some_and(|tail| {
+            digits(tail, |byte| {
+                byte == b'_' || char::from(byte).is_digit(radix)
+            })
+        }) {
+            return true;
+        }
+    }
+
+    let decimal = |byte: u8| byte.is_ascii_digit() || byte == b'_';
+    let integer = |part: &str| {
+        part.as_bytes().first().is_some_and(u8::is_ascii_digit) && digits(part, decimal)
+    };
+    let (mantissa, exponent) = number
+        .split_once(['e', 'E'])
+        .map_or((number, None), |(head, tail)| (head, Some(tail)));
+    if exponent.is_none_or(|tail| {
+        digits(tail.strip_prefix(['+', '-']).unwrap_or(tail), |byte| {
+            byte.is_ascii_digit()
+        })
+    }) {
+        if let Some((whole, fraction)) = mantissa.split_once('.') {
+            if (integer(whole)
+                || (whole.is_empty()
+                    && fraction.as_bytes().first().is_some_and(u8::is_ascii_digit)))
+                && fraction.bytes().all(decimal)
+            {
+                return true;
+            }
+        } else if integer(mantissa) {
+            return true;
+        }
+    }
+
+    if let Some((head, tail)) = number.split_once(':') {
+        let (groups, fraction) = tail
+            .split_once('.')
+            .map_or((tail, ""), |(groups, fraction)| (groups, fraction));
+        if integer(head)
+            && fraction.bytes().all(decimal)
+            && groups
+                .split(':')
+                .all(|group| matches!(group.as_bytes(), [b'0'..=b'9'] | [b'0'..=b'5', b'0'..=b'9']))
+        {
+            return true;
+        }
+    }
+
+    // Chặn cả ngày sai lịch và dạng datetime giống timestamp.
+    let (date, time) = value
+        .split_once(['T', 't', ' ', '\t'])
+        .map_or((value, None), |(date, time)| (date, Some(time)));
+    let mut date_parts = date.split('-');
+    let lengths = if time.is_some() {
+        [4..=4, 1..=2, 1..=2]
+    } else {
+        [4..=4, 2..=2, 2..=2]
+    };
+    lengths.into_iter().all(|length| {
+        date_parts.next().is_some_and(|part| {
+            length.contains(&part.len()) && digits(part, |byte| byte.is_ascii_digit())
+        })
+    }) && date_parts.next().is_none()
+        && time.is_none_or(|time| {
+            time.trim_start()
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+                && time.contains(':')
+        })
+}
+
+fn unsafe_identity_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
+
 fn read_node(
     parser: &mut Parser<impl Iterator<Item = char>>,
     event: Event,
@@ -94,29 +188,17 @@ fn read_node(
         return Err(MembersError::TooDeep);
     }
     match event {
-        Event::Scalar(value, TScalarStyle::Plain, _, None) => {
-            // PyYAML suy diễn ngày và các giá trị logic này thành kiểu khác chuỗi.
-            if matches!(value.as_bytes(), [a, b, c, d, b'-', e, f, b'-', g, h, rest @ ..]
-                if [a, b, c, d, e, f, g, h].into_iter().all(u8::is_ascii_digit)
-                    && matches!(rest, [] | [b'T' | b't' | b' ' | b'\t', ..]))
+        Event::Scalar(value, style, _, _) => {
+            if value.chars().any(unsafe_identity_char) {
+                return Err(MembersError::Yaml);
+            }
+            if matches!(style, TScalarStyle::Literal | TScalarStyle::Folded)
+                || (style == TScalarStyle::Plain && plain_non_string(&value))
             {
                 return Ok(Yaml::Null);
             }
-            let scalar = match value.as_str() {
-                "yes" | "Yes" | "YES" | "no" | "No" | "NO" | "on" | "On" | "ON" | "off" | "Off"
-                | "OFF" | "Null" | "NULL" => Yaml::Null,
-                _ => Yaml::from_str(&value),
-            };
-            // PyYAML đọc số có tiền tố 0o và số mũ không dấu chấm dưới dạng chuỗi.
-            Ok(match scalar {
-                Yaml::Integer(_) if value.starts_with("0o") => Yaml::String(value),
-                Yaml::Real(_) if !value.contains('.') && value.contains(['e', 'E']) => {
-                    Yaml::String(value)
-                }
-                _ => scalar,
-            })
+            Ok(Yaml::String(value))
         }
-        Event::Scalar(value, _, _, _) => Ok(Yaml::String(value)),
         Event::MappingStart(_, _) => {
             let mut map = Hash::new();
             loop {
@@ -125,7 +207,7 @@ fn read_node(
                     break;
                 }
                 let key = read_node(parser, event, depth + 1)?;
-                if !matches!(key, Yaml::String(_)) || key.as_str() == Some("<<") {
+                if !matches!(key, Yaml::String(_)) {
                     return Err(MembersError::Schema);
                 }
                 if map.contains_key(&key) {
@@ -295,11 +377,7 @@ impl Directory {
     pub fn resolve_ref(&self, reference: &str) -> Result<&str, ReferenceError> {
         let trimmed = reference.trim_matches(identity_space);
         if let Some(login) = trimmed.strip_prefix('@') {
-            if reference
-                .chars()
-                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-                || !valid_login(login)
-            {
+            if reference.chars().any(unsafe_identity_char) || !valid_login(login) {
                 return Err(ReferenceError::InvalidLogin);
             }
             return self
@@ -307,6 +385,9 @@ impl Directory {
                 .get(&login.to_ascii_lowercase())
                 .map(String::as_str)
                 .ok_or(ReferenceError::UnknownLogin);
+        }
+        if reference.chars().any(unsafe_identity_char) {
+            return Err(ReferenceError::UnknownMember);
         }
         self.names
             .get(&identity_key(trimmed))
