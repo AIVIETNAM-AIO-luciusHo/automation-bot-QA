@@ -1,6 +1,6 @@
 // Python 3.13 dùng nhóm Nd (Unicode 15.1.0) cho \d.
 // Các khoảng ngoài ASCII được lấy từ str.isdecimal() của Python 3.13.
-pub(super) fn is_decimal_digit(character: char) -> bool {
+pub(crate) fn is_decimal_digit(character: char) -> bool {
     character.is_ascii_digit()
         || matches!(
             character,

@@ -1,4 +1,4 @@
-mod decimal;
+pub(crate) mod decimal;
 mod scan;
 mod table;
 

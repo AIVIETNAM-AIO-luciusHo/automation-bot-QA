@@ -435,6 +435,40 @@ impl Resolved {
     }
 }
 
+pub(crate) fn quoted_reference(text: &str, limit: usize) -> String {
+    use std::fmt::Write;
+
+    let text: String = text.chars().take(limit).collect();
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut result = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\n' => result.push_str("\\n"),
+            '\r' => result.push_str("\\r"),
+            '\t' => result.push_str("\\t"),
+            c if c == quote || c == '\\' => {
+                result.push('\\');
+                result.push(c);
+            }
+            c if c.is_control() || (c != ' ' && c.is_whitespace()) || unsafe_identity_char(c) => {
+                let code = u32::from(c);
+                if code <= 0xff {
+                    write!(result, "\\x{code:02x}").unwrap();
+                } else {
+                    write!(result, "\\u{code:04x}").unwrap();
+                }
+            }
+            _ => result.push(c),
+        }
+    }
+    result.push(quote);
+    result
+}
+
 pub fn resolve_task(task: &Task, directory: &Directory, assign_collaborators: bool) -> Resolved {
     let mut result = Resolved::default();
     let mut diagnostic = |code: &str, level, message: String| {
@@ -457,8 +491,23 @@ pub fn resolve_task(task: &Task, directory: &Directory, assign_collaborators: bo
                 match directory.resolve_ref(&reference) {
                     Ok(login) => Some(login.to_owned()),
                     Err(error) => {
-                        let shown: String = reference.chars().take(40).collect();
-                        diagnostic(error.code(), Level::Error, format!("{error} ({shown:?})"));
+                        let shown = quoted_reference(reference.trim_matches(identity_space), 40);
+                        let message = match error {
+                            ReferenceError::InvalidLogin => {
+                                format!("GitHub login {shown} sai định dạng.")
+                            }
+                            ReferenceError::UnknownLogin => {
+                                format!("login {shown} không có trong danh bạ (không đoán).")
+                            }
+                            ReferenceError::UnknownMember => {
+                                format!("{shown} không có trong danh bạ (không đoán).")
+                            }
+                        };
+                        diagnostic(
+                            error.code(),
+                            Level::Error,
+                            format!("{}: {message}", task.id),
+                        );
                         None
                     }
                 }
@@ -470,10 +519,23 @@ pub fn resolve_task(task: &Task, directory: &Directory, assign_collaborators: bo
     let explicit = resolve(&task.github, true);
     let assigned: HashSet<_> = assignees.iter().collect();
     if !assigned.is_empty() && explicit.iter().any(|login| !assigned.contains(login)) {
+        let list = |values: &[String], limit| {
+            values
+                .iter()
+                .map(|value| quoted_reference(value, limit))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         diagnostic(
             "LOGIN_CONFLICT",
             Level::Error,
-            "Trường GitHub xung đột với người phụ trách.".into(),
+            format!(
+                "{}: phụ trách [{}] -> [{}] nhưng trường GitHub ghi [{}]; không chọn bên nào.",
+                task.id,
+                list(&task.assignees, 30),
+                list(&assignees, usize::MAX),
+                list(&explicit, usize::MAX)
+            ),
         );
     }
     if result.blocked() {
