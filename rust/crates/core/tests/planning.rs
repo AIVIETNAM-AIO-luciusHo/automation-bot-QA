@@ -120,36 +120,37 @@ fn golden_plans_match_python() {
         assert_eq!(json!(diagnostics), expected["diagnostics"], "{name}");
         let mut expected_plan = expected["plan"].clone();
         expected_plan.sort_all_objects();
-        if name == "comment-closed-in-inline-code-debt" {
-            // Hợp đồng giữ nguyên comment literal bên trong code span.
-            assert!(plan.items()[0].body.contains("Ví dụ `&lt;!-- literal -->`"));
-            expected_plan["items"][0]["body"] = json!(expected_plan["items"][0]["body"]
-                .as_str()
-                .unwrap()
-                .replace("Ví dụ ``", "Ví dụ `&lt;!-- literal -->`"));
-            assert_eq!(
-                serde_json::to_value(plan.items()).unwrap(),
-                expected_plan["items"]
-            );
-            assert_eq!(
-                plan.plan_sha256(),
-                "2cd19340dcb5c6ba7da440187a42106ccc2ee1131a7a7779b78f95876ef2833e"
-            );
-            let python_hash = expected_plan["plan_sha256"].as_str().unwrap().to_owned();
-            expected_plan["plan_sha256"] = json!(plan.plan_sha256());
-            assert_eq!(
-                plan.render_json(),
-                serde_json::to_string_pretty(&expected_plan).unwrap() + "\n"
-            );
-            assert_eq!(
-                plan.render_md(),
-                expected["preview_md"]
-                    .as_str()
-                    .unwrap()
-                    .replace(&python_hash, plan.plan_sha256())
-            );
+        let intentional = match name {
+            // Hợp đồng giữ comment literal trong code span.
+            "comment-closed-in-inline-code-debt" => Some((
+                "Ví dụ ``",
+                "Ví dụ `&lt;!-- literal -->`",
+                "2cd19340dcb5c6ba7da440187a42106ccc2ee1131a7a7779b78f95876ef2833e",
+            )),
+            // Hợp đồng yêu cầu vô hiệu hóa GH-N và SHA ngoài code span.
+            "neutralize-gh-number-and-sha-debt" => Some((
+                "GH-12 và 0123456789abcdef0123456789abcdef01234567",
+                "`GH-12` và `0123456789abcdef0123456789abcdef01234567`",
+                "3cf0b9c987d3b3f5028a294445e5703fd29db6a860e5b63dba27b347cc34053f",
+            )),
+            // Code span sẵn có đã vô hiệu hóa các tham chiếu bên trong.
+            "neutralize-existing-code-span-debt" => Some((
+                "``@`alice `#`1 https`://`example.invalid`",
+                "`@alice #1 https://example.invalid`",
+                "7c1d774d123d4c6068b9a21a9c928b88180c1ecf48698d8bdfc39ee4d7059c58",
+            )),
+            _ => None,
+        };
+        let mut preview = expected["preview_md"].as_str().unwrap().to_owned();
+        if let Some((before, after, hash)) = intentional {
+            let body = expected_plan["items"][0]["body"].as_str().unwrap();
+            assert!(body.contains(before), "{name}");
+            expected_plan["items"][0]["body"] = json!(body.replace(before, after));
+            preview = preview.replace(expected_plan["plan_sha256"].as_str().unwrap(), hash);
+            expected_plan["plan_sha256"] = json!(hash);
             allowed += 1;
-            continue;
+        } else {
+            matched += 1;
         }
         assert_eq!(
             serde_json::to_value(plan.items()).unwrap(),
@@ -161,15 +162,11 @@ fn golden_plans_match_python() {
             serde_json::to_string_pretty(&expected_plan).unwrap() + "\n",
             "{name}"
         );
-        assert_eq!(
-            plan.render_md(),
-            expected["preview_md"].as_str().unwrap(),
-            "{name}"
-        );
+        assert_eq!(plan.render_md(), preview, "{name}");
         assert_eq!(plan.plan_sha256(), expected_plan["plan_sha256"], "{name}");
-        matched += 1;
     }
-    assert_eq!((matched, allowed), (54, 2));
+    assert_eq!((matched, allowed), (52, 4));
+    println!("{matched} hash khớp Python, {allowed} ca allowlist");
 }
 
 #[test]
@@ -280,7 +277,7 @@ fn body_neutralizes_untrusted_fields_and_preserves_resolved_mentions() {
     let item = &plan.items()[0];
     assert_eq!(item.title, "`@`A/`#`5 &lt;x>");
     assert_eq!(item.body, concat!(
-        "## Mô tả\n \t`@`a @é `#`2 #٣ owner/repo`#`4 https`://`host `!`[img] GH-1 abcdef1234567890\n",
+        "## Mô tả\n \t`@`a @é `#`2 #٣ owner/repo`#`4 https`://`host `!`[img] `GH-1` `abcdef1234567890`\n",
         "&lt;!-- github-automation-bot: source=t%C3%A0i%60li%E1%BB%87u.md; task_id=TASK-001; schema=v1 -->\n\n",
         "## Tiêu chí nghiệm thu\n- [ ] a b c `@`z\n\n",
         "## Phân công\n- Phụ trách: @dev-one\n- Phối hợp: @dev-two\n- Ưu tiên: _(chưa có)_\n\n",
@@ -290,13 +287,66 @@ fn body_neutralizes_untrusted_fields_and_preserves_resolved_mentions() {
     ));
     assert_eq!(
         plan.plan_sha256(),
-        "8dfe6d1d39103ab86487aa48ea903823a88f171bf947b311d2b022112d4f8f15"
+        "0665c8b9a6fd34e51333e4688372b790ee78e946c76e67cae2de937211ff8a93"
     );
     let json = plan.render_json();
     assert!(json.contains("tài'liệu.md"));
     assert!(json.contains(" \u{005c}t`@`a"));
     assert!(json.contains("\"issue_number\": null"));
     assert!(json.ends_with("}\n"));
+}
+
+#[test]
+fn markdown_keeps_existing_code_spans_and_isolates_adjacent_references() {
+    use pulldown_cmark::{Event, Parser};
+
+    let source = "tasks.md";
+    let (mut tasks, _) = parse_markdown("## TASK-1: A", source);
+    tasks[0].description = concat!(
+        "`@alice #123 https://x`@outside ",
+        "``GH-10 deadbee ` ![img](https://x)`` ",
+        "gh-20 0123456789ABCDEF0123456789ABCDEF01234567 deadbee ",
+        "xGH-30 abc123 deadbeefxyz \\#5 `chưa đóng @last",
+    )
+    .into();
+
+    let plan = build_plan(
+        REPO,
+        source,
+        &tasks,
+        &[Resolved::default()],
+        &[],
+        Some(IssueSnapshot {
+            repo: REPO,
+            issues: &[],
+        }),
+        50,
+    )
+    .unwrap();
+
+    let body = &plan.items()[0].body;
+    let spans: Vec<_> = Parser::new(body)
+        .filter_map(|event| match event {
+            Event::Code(code) => Some(code.into_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        spans,
+        [
+            "@alice #123 https://x",
+            "@",
+            "GH-10 deadbee ` ![img](https://x)",
+            "gh-20",
+            "0123456789ABCDEF0123456789ABCDEF01234567",
+            "deadbee",
+            "#",
+            "@",
+            "tasks.md",
+            "TASK-1",
+        ]
+    );
+    assert!(body.contains("xGH-30 abc123 deadbeefxyz "));
 }
 
 #[test]

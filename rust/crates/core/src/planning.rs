@@ -3,6 +3,7 @@ use std::{
     fmt::Write,
 };
 
+use pulldown_cmark::{Event, Parser};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -167,9 +168,8 @@ fn is_pull_request(issue: &IssueRef) -> bool {
 }
 
 fn neutralize(text: &str) -> String {
-    let mut clean = String::new();
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
+    let mut clean = String::with_capacity(text.len());
+    for c in text.chars() {
         match c {
             '\x00'..='\x08'
             | '\x0b'..='\x1f'
@@ -178,20 +178,103 @@ fn neutralize(text: &str) -> String {
             | '\u{202a}'..='\u{202e}'
             | '\u{2066}'..='\u{2069}' => clean.push(' '),
             '<' => clean.push_str("&lt;"),
-            '@' if chars.peek().is_some_and(char::is_ascii_alphanumeric) => clean.push_str("`@`"),
-            '#' if chars.peek().is_some_and(char::is_ascii_digit) => clean.push_str("`#`"),
-            '!' if chars.peek() == Some(&'[') => clean.push_str("`!`"),
-            ':' if chars.next_if_eq(&'/').is_some() => {
-                if chars.next_if_eq(&'/').is_some() {
-                    clean.push_str("`://`");
-                } else {
-                    clean.push_str(":/");
-                }
-            }
             _ => clean.push(c),
         }
     }
-    clean
+
+    let mut spans = Parser::new(&clean)
+        .into_offset_iter()
+        .filter_map(|(event, range)| matches!(event, Event::Code(_)).then_some(range))
+        .peekable();
+    // Delimiters from user input must never pair with delimiters generated here.
+    let mut used = [false; 4];
+    for run in clean.split(|c| c != '`') {
+        if let Some(slot) = used.get_mut(run.len()) {
+            *slot = true;
+        }
+    }
+    let delimiter = (1..used.len())
+        .find(|&len| !used[len])
+        .map(|len| &"```"[..len]);
+    let mut output = String::with_capacity(clean.len());
+    let mut offset = 0;
+    while offset < clean.len() {
+        if spans.peek().is_some_and(|span| span.start == offset) {
+            let span = spans.next().unwrap();
+            output.push_str(&clean[span.clone()]);
+            offset = span.end;
+            continue;
+        }
+
+        let bytes = clean.as_bytes();
+        let tail = &bytes[offset..];
+        let boundary = offset == 0 || !word_byte(bytes[offset - 1]);
+        let mut len = reference_len(tail, boundary);
+        if len == 0 {
+            let c = clean[offset..].chars().next().unwrap();
+            output.push(c);
+            offset += c.len_utf8();
+            continue;
+        }
+        while offset + len < bytes.len() {
+            let next = reference_len(&bytes[offset + len..], !word_byte(bytes[offset + len - 1]));
+            if next == 0 {
+                break;
+            }
+            len += next;
+        }
+        if output.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1 {
+            if tail[0].is_ascii_punctuation() {
+                output.pop();
+            } else {
+                output.push('\\');
+            }
+        }
+        if let Some(delimiter) = delimiter {
+            if output.ends_with('`') {
+                output.push_str("<!-- -->");
+            }
+            output.push_str(delimiter);
+            output.push_str(&clean[offset..offset + len]);
+            output.push_str(delimiter);
+            if bytes.get(offset + len) == Some(&b'`') {
+                output.push_str("<!-- -->");
+            }
+        } else {
+            output.push_str("<code>");
+            for byte in &bytes[offset..offset + len] {
+                write!(output, "&#{byte};").unwrap();
+            }
+            output.push_str("</code>");
+        }
+        offset += len;
+    }
+    output
+}
+
+fn word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn reference_len(tail: &[u8], boundary: bool) -> usize {
+    match tail {
+        [b'@', next, ..] if next.is_ascii_alphanumeric() => 1,
+        [b'#', next, ..] if next.is_ascii_digit() => 1,
+        [b'!', b'[', ..] => 1,
+        [b':', b'/', b'/', ..] => 3,
+        [b'G' | b'g', b'H' | b'h', b'-', digit, ..] if boundary && digit.is_ascii_digit() => {
+            3 + tail[3..].iter().take_while(|b| b.is_ascii_digit()).count()
+        }
+        [first, ..] if boundary && first.is_ascii_hexdigit() => {
+            let len = tail.iter().take_while(|b| b.is_ascii_hexdigit()).count();
+            if (7..=40).contains(&len) && !tail.get(len).copied().is_some_and(word_byte) {
+                len
+            } else {
+                0
+            }
+        }
+        _ => 0,
+    }
 }
 
 fn or_default<'a>(text: &'a str, fallback: &'a str) -> &'a str {
