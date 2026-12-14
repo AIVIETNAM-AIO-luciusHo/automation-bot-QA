@@ -167,3 +167,6 @@ Tester độc lập (SHA `9422430`) FAIL hai ca cực hiếm; Owner chọn merge
 1. `<!-- note -->    <!--` rồi dòng trống và `## TASK-1: visible`: `<!--` sau 4 dấu cách nằm trong code thụt lề, chỉ đọc `TASK-1`, không cảnh báo. Hiện Rust báo `UNCLOSED_COMMENT` và `COMMENTED_TASK` ở dòng 1 và mất `TASK-1`.
 2. `<!-- note -->` ngay trước một code span nhiều dòng chứa `<!-- - Owner: literal -->`: comment trong code span là literal, không có `COMMENTED_TASK`. Hiện Rust báo sai dòng 2 (Python cũng sai).
 Cả hai cần comment đóng ngay trước cấu trúc code trên cùng dòng; nên thêm vào fuzz khi làm R4.
+
+## Khác biệt có chủ ý của members.yaml trong Rust (chặt hơn Python, fail-closed)
+Rust CHẶN (MEMBERS_ERROR) hai nhóm YAML hợp lệ mà Python chấp nhận, vì danh tính phải xác định không mơ hồ: tag tường minh (`!!str yes`, `!<tag:yaml.org,2002:str> dev-one`) và block scalar (`github: |-` hoặc `>`). Cách viết đúng: đặt login trong dấu nháy. Tester độc lập (SHA `b18085b`) xác nhận không có ca nào Rust gán nhầm người (54 ca định hướng và 5.000 mẫu ngẫu nhiên). Scalar thuần không phải chuỗi theo luật YAML 1.1 (`0b101`, `0xFF…`, `012`, `1_000`, `yes`, `~`, ngày) bị chặn ở cả hai bên.

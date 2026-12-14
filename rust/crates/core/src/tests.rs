@@ -127,3 +127,43 @@ fn golden_models_round_trip() {
         }
     }
 }
+
+#[test]
+fn members_file_is_bounded_and_stays_in_workspace() {
+    let workspace = TempWorkspace::new();
+    let load = |path: &str| load_members(&workspace.0, Path::new(path));
+    assert!(matches!(load(""), Err(MembersError::EmptyPath)));
+    assert!(matches!(load("../members.yaml"), Err(MembersError::File)));
+    assert!(matches!(load("missing.yaml"), Err(MembersError::File)));
+
+    let text = "\u{feff}members:\r\n  TV01: {display_name: An, github: dev-one}\r\n";
+    workspace.write("members.YML", text.as_bytes());
+    assert_eq!(
+        load("members.YML").unwrap().resolve_ref("An"),
+        Ok("dev-one")
+    );
+    workspace.write("members.md", text.as_bytes());
+    assert!(matches!(load("members.md"), Err(MembersError::File)));
+    workspace.write("members.yaml", b"\xff");
+    assert!(matches!(
+        load("members.yaml"),
+        Err(MembersError::InvalidUtf8)
+    ));
+    File::create(workspace.0.join("members.yaml"))
+        .unwrap()
+        .set_len(MAX_BYTES + 1)
+        .unwrap();
+    assert!(matches!(load("members.yaml"), Err(MembersError::TooLarge)));
+
+    #[cfg(unix)]
+    {
+        let outside = TempWorkspace::new();
+        outside.write("external.yaml", text.as_bytes());
+        std::os::unix::fs::symlink(
+            outside.0.join("external.yaml"),
+            workspace.0.join("external.yaml"),
+        )
+        .unwrap();
+        assert!(matches!(load("external.yaml"), Err(MembersError::File)));
+    }
+}
