@@ -11,6 +11,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod executor;
+pub use executor::apply_plan;
 mod validator;
 pub use validator::validate_against_github;
 #[cfg(test)]
@@ -145,6 +147,7 @@ impl GitHubClient {
         value.set_sensitive(true);
         let http = reqwest::Client::builder()
             .no_proxy()
+            .retry(reqwest::retry::never())
             .redirect(Policy::none())
             .timeout(Duration::from_secs(10))
             .user_agent("github-automation-bot")
@@ -341,6 +344,9 @@ fn parse_issue(row: Value) -> Result<Option<IssueRef>> {
     }
     if !matches!(row["state"].as_str(), Some("open" | "closed")) || !row["html_url"].is_string() {
         return Err(bad("Issue thiếu hoặc sai state/html_url."));
+    }
+    if row.get("body").is_none() {
+        return Err(bad("Thiếu body nên không thể kiểm tra marker."));
     }
     let issue: IssueRef =
         serde_json::from_value(row).map_err(|_| bad("Issue thiếu hoặc sai number/body."))?;

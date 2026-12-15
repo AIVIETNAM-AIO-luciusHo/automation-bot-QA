@@ -118,6 +118,15 @@ fn golden_plans_match_python() {
             })
             .collect();
         assert_eq!(json!(diagnostics), expected["diagnostics"], "{name}");
+        if name == "marker-other-source" {
+            assert_eq!(plan.items()[0].action, Action::Block);
+            assert_eq!(
+                plan.items()[0].reasons,
+                ["FOREIGN_MARKER: marker khác nguồn ở issue #7"]
+            );
+            allowed += 1;
+            continue;
+        }
         let mut expected_plan = expected["plan"].clone();
         expected_plan.sort_all_objects();
         let intentional = match name {
@@ -159,12 +168,12 @@ fn golden_plans_match_python() {
         assert_eq!(plan.render_md(), preview, "{name}");
         assert_eq!(plan.plan_sha256(), expected_plan["plan_sha256"], "{name}");
     }
-    assert_eq!((matched, allowed), (53, 3));
+    assert_eq!((matched, allowed), (52, 4));
     println!("{matched} hash khớp Python, {allowed} ca allowlist");
 }
 
 #[test]
-fn hostile_markers_are_counted_by_exact_source_and_task() {
+fn hostile_markers_are_counted_by_normalized_source_and_task() {
     let source = "Cà phê/a;`<>%~.md";
     let (tasks, _) = parse_markdown("## TASK-١: A", source);
     let task_marker = marker(source, &tasks[0].id);
@@ -214,8 +223,26 @@ fn hostile_markers_are_counted_by_exact_source_and_task() {
         ],
         &[],
     );
-    assert_eq!(plan.items()[0].action, Action::Create);
+    assert_eq!(plan.items()[0].action, Action::Skip);
+    assert_eq!(plan.items()[0].issue_number, Some(8));
     for body in [
+        task_marker.to_uppercase(),
+        task_marker.replace("github", "GitHub"),
+        task_marker.replace("task_id", "TASK_ID"),
+        task_marker.replace("v1", "V1"),
+        task_marker.replace("TASK-", "TASK-"),
+        task_marker.replace("source", "ſource"),
+    ] {
+        let plan = plan_for(vec![json!({"number": 7, "body": body})], &[]);
+        assert_eq!(plan.items()[0].action, Action::Skip, "{body}");
+    }
+    let variant = marker("CA\u{300} PHE\u{302}/a;`<>%~.MD", "task-١");
+    let plan = plan_for(vec![json!({"number": 7, "body": variant})], &[]);
+    assert_eq!(plan.items()[0].action, Action::Skip);
+    for body in [
+        format!("```md\n{task_marker}\n```"),
+        format!("`{task_marker}`"),
+        format!("<!-- {task_marker} -->"),
         format!("{task_marker}\u{2028}Sau"),
         format!("> {task_marker}"),
         format!("{task_marker} thừa"),
@@ -229,7 +256,8 @@ fn hostile_markers_are_counted_by_exact_source_and_task() {
     assert_eq!(plan.items()[0].action, Action::Skip);
     let example = format!("`{task_marker}`\n\n{task_marker}");
     let plan = plan_for(vec![json!({"number": 7, "body": example})], &[]);
-    assert_eq!(plan.items()[0].action, Action::Skip);
+    assert_eq!(plan.items()[0].action, Action::Block);
+    assert!(plan.items()[0].reasons[0].starts_with("DUPLICATE_MARKER:"));
     let rows = vec![
         json!({"number": 9, "body": format!("{task_marker} {task_marker}")}),
         json!({"number": 2, "body": task_marker}),
@@ -341,6 +369,41 @@ fn markdown_keeps_existing_code_spans_and_isolates_adjacent_references() {
         ]
     );
     assert!(body.contains("xGH-30 abc123 deadbeefxyz "));
+}
+
+#[test]
+fn marker_scope_uses_canonical_casefold_and_preserves_task_boundaries() {
+    let source = "Cà Straße.md";
+    let (tasks, _) = parse_markdown("## TASK-1: A", source);
+    for (repo, id, action) in [
+        ("OWNER/REPO", "task-1", Action::Skip),
+        (REPO, "TASK-10", Action::Create),
+        ("owner/other", "TASK-1", Action::Block),
+    ] {
+        let issues = [IssueRef {
+            number: 7,
+            body: Some(marker("CA\u{300} STRASSE.MD", id)),
+            pull_request: Value::Null,
+        }];
+        let plan = build_plan(
+            REPO,
+            source,
+            &tasks,
+            &[Resolved::default()],
+            &[],
+            Some(IssueSnapshot {
+                repo,
+                issues: &issues,
+            }),
+            50,
+        )
+        .unwrap();
+        let item = &plan.items()[0];
+        assert_eq!(item.action, action);
+        if action == Action::Block {
+            assert!(item.reasons[0].starts_with("FOREIGN_MARKER:"));
+        }
+    }
 }
 
 #[test]

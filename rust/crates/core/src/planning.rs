@@ -4,10 +4,12 @@ use std::{
 };
 
 use crate::markdown::code_mask;
+use caseless::Caseless;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{markdown::decimal::is_decimal_digit, Diagnostic, Level, Priority, Resolved, Task};
 
@@ -31,7 +33,7 @@ pub struct IssueSnapshot<'a> {
     pub issues: &'a [IssueRef],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Action {
     Create,
@@ -52,11 +54,13 @@ impl Action {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlanItem {
     pub action: Action,
     pub assignees: Vec<String>,
     pub body: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub issue_number: Option<u64>,
     pub labels: Vec<String>,
     pub reasons: Vec<String>,
@@ -64,12 +68,13 @@ pub struct PlanItem {
     pub title: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
     items: Vec<PlanItem>,
     plan_sha256: String,
     repo: String,
-    schema_version: &'static str,
+    schema_version: String,
     source_file: String,
 }
 
@@ -133,36 +138,69 @@ fn marker_parts(rest: &str) -> Option<(&str, &str, usize)> {
     ))
 }
 
-fn index_markers(issues: &[IssueRef]) -> HashMap<(&str, String), Vec<(u64, bool)>> {
+fn key(text: &str) -> String {
+    text.nfd().default_case_fold().nfc().collect()
+}
+
+// Marker v1 lưu đường dẫn dưới dạng UTF-8 percent-encoded.
+fn decoded_source(source: &str) -> Option<String> {
+    let mut bytes = source.bytes();
+    let mut decoded = Vec::with_capacity(source.len());
+    while let Some(byte) = bytes.next() {
+        decoded.push(if byte == b'%' {
+            let high = char::from(bytes.next()?).to_digit(16)?;
+            let low = char::from(bytes.next()?).to_digit(16)?;
+            (high * 16 + low) as u8
+        } else {
+            byte
+        });
+    }
+    String::from_utf8(decoded).ok()
+}
+
+enum MarkerKind {
+    Final,
+    Embedded,
+    Foreign,
+}
+
+fn index_markers(
+    issues: &[IssueRef],
+    source_file: &str,
+) -> HashMap<String, Vec<(u64, MarkerKind)>> {
+    let expected = key(source_file);
     let mut hits = HashMap::<_, Vec<_>>::new();
     for issue in issues {
         if is_pull_request(issue) {
             continue;
         }
-        let body = issue
+        // NFC có thể ghép dấu > cuối marker với U+0338 thành ≯.
+        let folded: String = issue
             .body
             .as_deref()
-            .unwrap_or("")
-            .trim_end_matches(python_space);
+            .unwrap_or_default()
+            .chars()
+            .default_case_fold()
+            .collect();
+        let body = folded.trim_end_matches(python_space);
         if !body.contains(PREFIX) {
             continue;
         }
-        let code = code_mask(body);
         let last = body
             .rsplit(line_break)
             .next()
             .unwrap_or_default()
             .trim_start_matches(python_space);
         for (offset, _) in body.match_indices(PREFIX) {
-            // Literal examples in code may coexist with the final bot marker.
-            if code[offset] && offset != body.len() - last.len() {
-                continue;
-            }
             if let Some((source, id, length)) = marker_parts(&body[offset + PREFIX.len()..]) {
-                let valid = offset == body.len() - last.len() && length == last.len();
-                hits.entry((source, id.to_ascii_uppercase()))
-                    .or_default()
-                    .push((issue.number, valid));
+                let kind = if !decoded_source(source).is_some_and(|path| key(&path) == expected) {
+                    MarkerKind::Foreign
+                } else if offset == body.len() - last.len() && length == last.len() {
+                    MarkerKind::Final
+                } else {
+                    MarkerKind::Embedded
+                };
+                hits.entry(key(id)).or_default().push((issue.number, kind));
             }
         }
     }
@@ -352,10 +390,8 @@ pub fn build_plan(
         .filter(|d| d.task_id.is_none())
         .map(|d| d.code.clone())
         .collect::<Vec<_>>();
-    let issues = snapshot
-        .as_ref()
-        .filter(|snapshot| snapshot.repo.eq_ignore_ascii_case(repo))
-        .map(|snapshot| snapshot.issues);
+    let wrong_repo = snapshot.as_ref().is_some_and(|s| key(s.repo) != key(repo));
+    let issues = snapshot.as_ref().map(|snapshot| snapshot.issues);
     let malformed = issues.is_some_and(|issues| {
         issues
             .iter()
@@ -363,9 +399,8 @@ pub fn build_plan(
     });
     let hits = issues
         .filter(|_| !malformed && global.is_empty())
-        .map(index_markers)
+        .map(|issues| index_markers(issues, source_file))
         .unwrap_or_default();
-    let source = encoded_source(source_file);
     let mut items = Vec::with_capacity(tasks.len());
     for (task, resolved) in tasks.iter().zip(resolved) {
         let mut reasons = resolved
@@ -396,7 +431,9 @@ pub fn build_plan(
         if global.is_empty() {
             if malformed {
                 reasons.push("BAD_RESPONSE".into());
-            } else if issues.is_none() {
+            } else if wrong_repo && hits.contains_key(&key(&task.id)) {
+                reasons.push("FOREIGN_MARKER: marker thuộc repo khác".into());
+            } else if issues.is_none() || wrong_repo {
                 reasons.push("ISSUES_UNKNOWN".into());
             }
         }
@@ -404,16 +441,19 @@ pub fn build_plan(
         let action = if !reasons.is_empty() {
             Action::Block
         } else {
-            match hits
-                .get(&(source.as_str(), task.id.to_ascii_uppercase()))
-                .map(Vec::as_slice)
-            {
-                Some([(number, true)]) => {
+            match hits.get(&key(&task.id)).map(Vec::as_slice) {
+                Some([(number, MarkerKind::Final)]) => {
                     issue_number = Some(*number);
                     reasons.push("EXISTS: issue đã có (UPDATE thuộc M4)".into());
                     Action::Skip
                 }
-                Some([(number, false)]) => {
+                Some([(number, MarkerKind::Foreign)]) => {
+                    reasons.push(format!(
+                        "FOREIGN_MARKER: marker khác nguồn ở issue #{number}"
+                    ));
+                    Action::Block
+                }
+                Some([(number, MarkerKind::Embedded)]) => {
                     reasons.push(format!(
                         "FOREIGN_MARKER: marker nằm giữa body issue #{number}, không phải của bot"
                     ));
@@ -456,20 +496,108 @@ pub fn build_plan(
         items,
         plan_sha256: String::new(),
         repo: repo.into(),
-        schema_version: "plan-v1",
+        schema_version: "plan-v1".into(),
         source_file: source_file.into(),
     };
-    let mut value = plan.sorted_value();
-    value
-        .as_object_mut()
-        .expect("plan là object")
-        .remove("plan_sha256");
-    let compact = value.to_string();
-    plan.plan_sha256 = format!("{:x}", Sha256::digest(compact.as_bytes()));
+    plan.plan_sha256 = plan.digest();
     Ok(plan)
 }
 
 impl Plan {
+    fn digest(&self) -> String {
+        let mut value = self.sorted_value();
+        value.as_object_mut().unwrap().remove("plan_sha256");
+        format!("{:x}", Sha256::digest(value.to_string()))
+    }
+
+    pub fn repo(&self) -> &str {
+        &self.repo
+    }
+
+    pub fn has_conflict(&self, issues: &[IssueRef], items: &[PlanItem]) -> bool {
+        let hits = index_markers(issues, &self.source_file);
+        items
+            .iter()
+            .any(|i| i.action == Action::Create && hits.contains_key(&key(&i.task_id)))
+    }
+
+    pub fn load_approved(
+        path: &std::path::Path,
+        hash: &str,
+        repo: &str,
+    ) -> Result<Self, &'static str> {
+        if hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err("[INVALID_HASH] Cần --approve-hash gồm 64 ký tự hex thường.");
+        }
+        if path.is_symlink() {
+            return Err("[INVALID_PLAN] Từ chối symlink.");
+        }
+        let text = crate::read_workspace_text(std::path::Path::new("."), path, &["json"])
+            .map_err(|_| "[INVALID_PLAN] Không đọc được plan trong workspace.")?;
+        let plan: Self =
+            serde_json::from_str(&text).map_err(|_| "[INVALID_PLAN] Sai cấu trúc plan.")?;
+        if plan.digest() != hash || plan.plan_sha256 != hash {
+            return Err("[HASH_MISMATCH] Hash không khớp, hãy chạy lại plan.");
+        }
+        if !plan.repo.eq_ignore_ascii_case(repo) {
+            return Err("[REPO_MISMATCH] --repo khác repo trong plan.");
+        }
+        if plan.schema_version != "plan-v1"
+            || !(1..=50).contains(&plan.items.len())
+            || plan.source_file.is_empty()
+            || plan.source_file.chars().any(line_break)
+        {
+            return Err("[INVALID_PLAN] Sai phiên bản, nguồn hoặc số task.");
+        }
+        let mut ids = HashSet::new();
+        for i in &plan.items {
+            if i.action == Action::Block {
+                return Err("[PLAN_BLOCKED] Plan có BLOCK, từ chối toàn bộ.");
+            }
+            let tail = i
+                .task_id
+                .trim_start_matches(|c: char| c.is_ascii_alphabetic());
+            let digits = tail.strip_prefix('-').unwrap_or(tail);
+            if i.task_id.len() > 64
+                || tail == i.task_id
+                || digits.is_empty()
+                || !digits.chars().all(is_decimal_digit)
+                || !ids.insert(i.task_id.to_ascii_uppercase())
+            {
+                return Err("[INVALID_PLAN] ID task sai hoặc trùng.");
+            }
+            if i.action == Action::Skip && i.issue_number.is_some_and(|n| n > 0) {
+                continue;
+            }
+            let unsafe_char = |c: char| {
+                c.is_control()
+                    || matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            };
+            if i.action != Action::Create
+                || i.issue_number.is_some()
+                || !i.reasons.is_empty()
+                || i.title.trim().is_empty()
+                || i.title.chars().count() > 256
+                || i.title.chars().any(unsafe_char)
+                || i.assignees.len() > MAX_ASSIGNEES
+                || !i.assignees.iter().all(|a| crate::valid_login(a))
+                || i.labels.iter().any(|l| {
+                    l.trim().is_empty() || l.chars().count() > 50 || l.chars().any(unsafe_char)
+                })
+                || i.body.trim_end().lines().last().map(str::trim)
+                    != Some(marker(&plan.source_file, &i.task_id).as_str())
+                || i.body.matches("<!-- github-automation-bot:").count() != 1
+            {
+                return Err("[INVALID_PLAN] Hành động hoặc nội dung task không hợp lệ.");
+            }
+        }
+        Ok(plan)
+    }
+
     pub fn items(&self) -> &[PlanItem] {
         &self.items
     }
