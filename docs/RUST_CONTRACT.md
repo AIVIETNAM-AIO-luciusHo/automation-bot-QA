@@ -216,3 +216,6 @@ Rust CHẶN (MEMBERS_ERROR) hai nhóm YAML hợp lệ mà Python chấp nhận, 
 
 ## Lỗi đã biết của bộ vô hiệu hóa Rust sau R4 (chưa sửa)
 Tester độc lập (SHA `7316987`) FAIL một ca cực hiếm; Owner chọn merge và ghi nhận: `neutralize()` không lũy đẳng khi U+200B đứng ngay trước ba dấu cách và một code span nhiều dòng (`"​   `a\n#1`"`: lần 1 ra `"    `a\n#1`"`, lần 2 đổi `#1` trong span). Nguyên nhân: zero-width bị đổi thành khoảng trắng nên lần quét sau thấy code thụt lề. Hành vi MONG MUỐN: chuẩn hóa ký tự điều khiển/zero-width TRƯỚC khi dựng mặt nạ vùng, để kết quả lũy đẳng. Chỉ ảnh hưởng khi áp dụng hai lần; planner chỉ áp dụng một lần. Ca tương tự: `"​~~~\n@a\n~~~\n@a\n~~~"`. Thêm vào fuzz ở giai đoạn sau.
+
+## Giới hạn đã biết của phát hiện marker khi apply (R6, chung Python và Rust)
+Marker bot có khoảng trắng/tab thừa BÊN TRONG (ví dụ hai dấu cách trước `task_id=`) không được cả Python lẫn Rust nhận ra, nên một issue có marker bị sửa tay như vậy sẽ không chặn việc tạo task cùng khóa. Bot không tự sinh marker dạng này; nguy cơ chỉ khi người dùng sửa tay marker. Hành vi MONG MUỐN (chưa làm): chuẩn hóa mọi dạng khoảng trắng trong marker trước khi phân tích. Tester độc lập (SHA `6a7eb33`): 0 ca Python chặn mà Rust cho tạo trên 122 ca; Rust chặt hơn Python ở 27 ca (casefold toàn bộ body, NFC/NFD, source khác repo).
