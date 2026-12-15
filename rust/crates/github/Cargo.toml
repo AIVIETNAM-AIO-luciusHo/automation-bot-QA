@@ -1,0 +1,17 @@
+[package]
+name = "github-bot-github"
+version = "0.1.0"
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+github-bot-core = { path = "../core" }
+caseless = "0.2"
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+tokio.workspace = true
+
+[dev-dependencies]
+wiremock = "0.6"

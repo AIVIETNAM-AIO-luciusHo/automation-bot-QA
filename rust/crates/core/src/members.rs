@@ -246,7 +246,7 @@ fn identity_key(text: &str) -> String {
         .join(" ")
 }
 
-fn valid_login(login: &str) -> bool {
+pub fn valid_login(login: &str) -> bool {
     (1..=39).contains(&login.len())
         && !login.starts_with('-')
         && !login.ends_with('-')
