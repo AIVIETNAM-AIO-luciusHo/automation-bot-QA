@@ -107,10 +107,53 @@ ASCII, `#` trước chữ số ASCII, cả cụm `://`, và dấu `!` ngay trư�
 | M1.6, `fence-four-space-indent-debt`. Python nhận fence thụt bốn dấu cách là fence mở. | **Rust: hành vi mong muốn** — ở cấp tài liệu, xem dòng thụt bốn dấu cách là code thụt lề. Heading hợp lệ bên dưới vẫn được parse. |
 | M1.6, `comment-multiline-table` và `comment-field`. Hai ca nợ cũ hiện đã có `COMMENTED_TASK`. Với `comment-unclosed`, Python đặt cảnh báo tại dòng heading bị ẩn. | **Rust: hành vi mong muốn** — giữ một cảnh báo tại dòng mở cho mỗi comment thật chứa heading, bảng hoặc trường task, kể cả comment chưa đóng. Comment chưa đóng có thêm `UNCLOSED_COMMENT` tại dòng mở. Bỏ qua dữ liệu nằm trong comment. |
 | Ranh giới comment/code, `comment-open-in-inline-code-debt`, `comment-closed-in-inline-code-debt` và `table-multibacktick-span-debt`. Python bỏ literal comment hoặc báo lỗi oan, và tách nhầm pipe trong code span nhiều backtick. | **Rust: hành vi mong muốn** — nhận diện đúng delimiter code span theo độ dài, giữ nguyên literal (kể cả `<br>`) và pipe trong span, nhận diện comment và fence theo ngữ cảnh bằng cùng bộ quét. Nhận fence ở đầu phần nhìn thấy của dòng sau khi comment đóng. |
-| `neutralize-gh-number-and-sha-debt`, `neutralize-existing-code-span-debt` và `neutralize-mentions-references-urls`. Python giữ nguyên `GH-N` và SHA, còn việc chèn backtick mù ngữ cảnh có thể làm vỡ code span. Kế hoạch migration ghi nhận backlink `#1` ở E2E, nguyên nhân chưa xác định. | **Rust: hành vi mong muốn** — giữ nội dung hiển thị nhưng vô hiệu hóa `@`, tham chiếu `#N` kể cả `owner/repo#N`, `GH-N`, SHA được GitHub tự liên kết, URL và ảnh ngoài trong dữ liệu người dùng. Giữ phân công `@login` do bot sinh. Kiểm thử chuỗi đầu ra và kiểm tra backlink trên GitHub QA trước khi coi việc vô hiệu hóa là đạt. |
+| `neutralize-existing-code-span-debt` | **Rust: hành vi mong muốn** — giữ nguyên span có sẵn. Python chèn backtick vào nội dung code. |
 
 Các ca mang hậu tố `-debt` lưu hành vi Python thực tế. Test Rust cho các
 sai khác có chủ ý cần kiểm tra hành vi đích trong bảng.
+
+## Vô hiệu hóa trong Rust
+
+R4 dùng mặt nạ byte R2b trên từng trường Markdown gốc, trước khi thay ký tự
+điều khiển, escape HTML hoặc bọc tham chiếu. Giữ nguyên từng byte trong code
+span, fence và code thụt lề, kể cả delimiter, dấu `<`, bidi và comment.
+Tiêu đề bỏ khoảng trắng hai đầu trước khi phân vùng. Khi dò issue, bỏ qua
+ví dụ marker trong code để chúng không làm trùng marker thật cuối body. Dòng cuối
+vẫn được xét sau trim, kể cả khi thụt lề.
+
+Ngoài code, dùng quy tắc Python ở trên. Giữ nguyên GH-N và SHA trong R4.
+Một span đóng đúng không ảnh hưởng dấu bọc ở đoạn văn kế bên. Ví dụ
+``x x `plain` @foo)`` thành ``x x `plain` `@`foo)``. Nếu dấu bọc chạm
+backtick hoặc trường có backtick ngoài vùng code, dùng thực thể HTML
+`&commat;`, `&num;`, `&colon;//`, `&excl;` để tránh ghép delimiter.
+Bỏ một backslash escape trước ký hiệu nếu số backslash liên tiếp là lẻ.
+Không bọc lại chuỗi ``` `://` ``` trong đích liên kết. Áp dụng lại cho cùng
+trường phải cho cùng byte. Phân công do bot tạo giữ nguyên.
+
+Ví dụ ``mục `#`1`` và ``https`://`github.com/owner/repo/issues/1`` tách
+cú pháp tự liên kết. Kiểm tra offline chỉ xác nhận Markdown và byte đầu ra.
+Cần kiểm tra backlink thật trên GitHub QA.
+
+### Allowlist R4
+
+Golden có 53/56 hash khớp. **Rust: hành vi mong muốn** ở ba ca đã giải thích
+trong bảng trên gồm `tilde-separated-heading-debt` (chặn trước plan),
+`comment-closed-in-inline-code-debt` và `neutralize-existing-code-span-debt`
+(giữ nguyên code). Ca `neutralize-gh-number-and-sha-debt` khớp Python.
+
+Bộ độc lập 437 ca (seed 440735) có 288 ca khớp toàn bộ plan và diagnostics.
+Danh sách dưới đây ghi từng ca lệch theo tiền tố và hậu tố số của tên ca.
+Một ca có thể có nhiều lý do. Hồi quy R2b được theo dõi riêng.
+
+- **Rust: hành vi mong muốn** — Nhận ID chứa chữ số Unicode Nd theo đúng dạng gốc. Python bỏ sót marker nên có thể tạo issue trùng. `ordinary-` (3, 6, 11, 13, 24, 26, 34, 38, 46, 47, 50, 51, 62, 76, 80, 92, 106, 111, 151, 166, 176, 190, 191, 192, 193, 199, 223, 228, 236, 246, 251, 258, 274, 279, 281, 291, 300, 306, 320, 324, 339, 340, 341, 352, 377, 417). `debt-` (12, 27, 164, 277, 351, 359, 367). `code-` (25, 33, 48, 54, 71, 74, 88, 103, 113, 114, 122, 125, 130, 131, 136, 138, 145, 155, 163, 186, 194, 201, 202, 204, 212, 214, 237, 260, 272, 284, 292, 295, 299, 332, 333, 335, 347, 394, 412, 418).
+- **Rust: hành vi mong muốn** — Giữ comment và marker literal trong code. `code-` (4, 54, 72, 82, 163, 216, 220, 249, 331, 344). `spoof`
+- **Rust: hành vi mong muốn** — Giữ mention, URL và tham chiếu trong span. `code-` (57, 65, 123, 208, 260, 289, 325, 330, 347, 396).
+- **Rust: hành vi mong muốn** — Giữ nguyên span nhiều backtick. `code-` (194, 218, 299, 374, 415).
+- **Rust: hành vi mong muốn** — Tránh ghép dấu bọc với backtick chưa đóng. `code-` (8, 15, 48, 69, 118, 130, 132, 157, 162, 183, 221, 229, 234, 256, 261, 268, 292, 311, 318, 361, 388, 393, 395, 400, 402, 405).
+- **Rust: hành vi mong muốn** — Tránh ghép hai backtick khi mention sát span. `code-` (52, 99, 142, 153, 181, 211, 212, 219).
+- **Rust: hành vi mong muốn** — Bỏ escape để backtick mở có hiệu lực. `code-` (88, 138, 150, 174, 345, 389).
+- **Rust: hành vi mong muốn** — Chặn số issue bằng 0. `invalid-number`
+- Lỗi Rust R2b đã biết về comment trước code thụt lề, chưa sửa. `comment-indent`
 
 ## Số đo cơ sở
 
@@ -170,3 +213,6 @@ Cả hai cần comment đóng ngay trước cấu trúc code trên cùng dòng; 
 
 ## Khác biệt có chủ ý của members.yaml trong Rust (chặt hơn Python, fail-closed)
 Rust CHẶN (MEMBERS_ERROR) hai nhóm YAML hợp lệ mà Python chấp nhận, vì danh tính phải xác định không mơ hồ: tag tường minh (`!!str yes`, `!<tag:yaml.org,2002:str> dev-one`) và block scalar (`github: |-` hoặc `>`). Cách viết đúng: đặt login trong dấu nháy. Tester độc lập (SHA `b18085b`) xác nhận không có ca nào Rust gán nhầm người (54 ca định hướng và 5.000 mẫu ngẫu nhiên). Scalar thuần không phải chuỗi theo luật YAML 1.1 (`0b101`, `0xFF…`, `012`, `1_000`, `yes`, `~`, ngày) bị chặn ở cả hai bên.
+
+## Lỗi đã biết của bộ vô hiệu hóa Rust sau R4 (chưa sửa)
+Tester độc lập (SHA `7316987`) FAIL một ca cực hiếm; Owner chọn merge và ghi nhận: `neutralize()` không lũy đẳng khi U+200B đứng ngay trước ba dấu cách và một code span nhiều dòng (`"​   `a\n#1`"`: lần 1 ra `"    `a\n#1`"`, lần 2 đổi `#1` trong span). Nguyên nhân: zero-width bị đổi thành khoảng trắng nên lần quét sau thấy code thụt lề. Hành vi MONG MUỐN: chuẩn hóa ký tự điều khiển/zero-width TRƯỚC khi dựng mặt nạ vùng, để kết quả lũy đẳng. Chỉ ảnh hưởng khi áp dụng hai lần; planner chỉ áp dụng một lần. Ca tương tự: `"​~~~\n@a\n~~~\n@a\n~~~"`. Thêm vào fuzz ở giai đoạn sau.
