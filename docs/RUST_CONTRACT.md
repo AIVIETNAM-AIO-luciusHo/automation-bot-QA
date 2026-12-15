@@ -213,3 +213,6 @@ Cả hai cần comment đóng ngay trước cấu trúc code trên cùng dòng; 
 
 ## Khác biệt có chủ ý của members.yaml trong Rust (chặt hơn Python, fail-closed)
 Rust CHẶN (MEMBERS_ERROR) hai nhóm YAML hợp lệ mà Python chấp nhận, vì danh tính phải xác định không mơ hồ: tag tường minh (`!!str yes`, `!<tag:yaml.org,2002:str> dev-one`) và block scalar (`github: |-` hoặc `>`). Cách viết đúng: đặt login trong dấu nháy. Tester độc lập (SHA `b18085b`) xác nhận không có ca nào Rust gán nhầm người (54 ca định hướng và 5.000 mẫu ngẫu nhiên). Scalar thuần không phải chuỗi theo luật YAML 1.1 (`0b101`, `0xFF…`, `012`, `1_000`, `yes`, `~`, ngày) bị chặn ở cả hai bên.
+
+## Lỗi đã biết của bộ vô hiệu hóa Rust sau R4 (chưa sửa)
+Tester độc lập (SHA `7316987`) FAIL một ca cực hiếm; Owner chọn merge và ghi nhận: `neutralize()` không lũy đẳng khi U+200B đứng ngay trước ba dấu cách và một code span nhiều dòng (`"​   `a\n#1`"`: lần 1 ra `"    `a\n#1`"`, lần 2 đổi `#1` trong span). Nguyên nhân: zero-width bị đổi thành khoảng trắng nên lần quét sau thấy code thụt lề. Hành vi MONG MUỐN: chuẩn hóa ký tự điều khiển/zero-width TRƯỚC khi dựng mặt nạ vùng, để kết quả lũy đẳng. Chỉ ảnh hưởng khi áp dụng hai lần; planner chỉ áp dụng một lần. Ca tương tự: `"​~~~\n@a\n~~~\n@a\n~~~"`. Thêm vào fuzz ở giai đoạn sau.
