@@ -174,7 +174,14 @@ fn index_markers(
         if is_pull_request(issue) {
             continue;
         }
-        let folded = key(issue.body.as_deref().unwrap_or_default());
+        // NFC có thể ghép dấu > cuối marker với U+0338 thành ≯.
+        let folded: String = issue
+            .body
+            .as_deref()
+            .unwrap_or_default()
+            .chars()
+            .default_case_fold()
+            .collect();
         let body = folded.trim_end_matches(python_space);
         if !body.contains(PREFIX) {
             continue;

@@ -410,7 +410,14 @@ async fn wire_concurrent_apply() {
 fn marker_cases() -> Vec<(&'static str, String)> {
     use github_bot_core::planning::marker;
     let m = marker("tasks.md", "TASK-1");
+    let source = "Cà phê.md";
+    let cafe = marker(source, "TASK-1");
     vec![
+        (source, format!("{cafe}\u{0338}")),
+        (source, format!("{cafe}\u{0301}")),
+        (source, format!("\u{0338}{cafe}\u{0338}")),
+        (source, format!("\u{0301}{cafe}\u{0301}")),
+        (source, format!("{cafe}≯")),
         ("tasks.md", m.to_uppercase()),
         ("tasks.md", m.replace("github", "GitHub")),
         ("tasks.md", m.replace("task_id", "TASK_ID")),
