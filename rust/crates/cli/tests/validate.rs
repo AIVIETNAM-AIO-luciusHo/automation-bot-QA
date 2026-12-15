@@ -51,7 +51,12 @@ fn validate_exit_codes_and_no_artifacts() {
     run(&["--token", "fake-private-value"], "", 2, "--token");
     run(&["--base-url", "http://localhost"], "", 2, "--base-url");
     fs::write(root.join("tasks.md"), "## TASK-1: A\n- Owner: Unknown\n").unwrap();
-    run(&[], "", 1, "BLOCK");
+    run(
+        &[],
+        "",
+        1,
+        "BLOCK [UNKNOWN_MEMBER] TASK-1: 'Unknown' không có trong danh bạ (không đoán).\n",
+    );
     assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
     fs::remove_dir_all(root).unwrap();
 }
