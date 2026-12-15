@@ -225,6 +225,17 @@ fn hostile_markers_are_counted_by_normalized_source_and_task() {
     );
     assert_eq!(plan.items()[0].action, Action::Skip);
     assert_eq!(plan.items()[0].issue_number, Some(8));
+    for body in [
+        task_marker.to_uppercase(),
+        task_marker.replace("github", "GitHub"),
+        task_marker.replace("task_id", "TASK_ID"),
+        task_marker.replace("v1", "V1"),
+        task_marker.replace("TASK-", "TASK-"),
+        task_marker.replace("source", "ſource"),
+    ] {
+        let plan = plan_for(vec![json!({"number": 7, "body": body})], &[]);
+        assert_eq!(plan.items()[0].action, Action::Skip, "{body}");
+    }
     let variant = marker("CA\u{300} PHE\u{302}/a;`<>%~.MD", "task-١");
     let plan = plan_for(vec![json!({"number": 7, "body": variant})], &[]);
     assert_eq!(plan.items()[0].action, Action::Skip);

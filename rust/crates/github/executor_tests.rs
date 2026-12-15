@@ -411,6 +411,12 @@ fn marker_cases() -> Vec<(&'static str, String)> {
     use github_bot_core::planning::marker;
     let m = marker("tasks.md", "TASK-1");
     vec![
+        ("tasks.md", m.to_uppercase()),
+        ("tasks.md", m.replace("github", "GitHub")),
+        ("tasks.md", m.replace("task_id", "TASK_ID")),
+        ("tasks.md", m.replace("v1", "V1")),
+        ("tasks.md", m.replace("TASK-1", "TASK-1")),
+        ("tasks.md", m.replace("source", "ſource")),
         ("tasks.md", marker("TASKS.md", "task-1")),
         ("tasks.md", format!("```md\n{m}\n```")),
         ("tasks.md", format!("`{m}`")),

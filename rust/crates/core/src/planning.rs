@@ -174,11 +174,8 @@ fn index_markers(
         if is_pull_request(issue) {
             continue;
         }
-        let body = issue
-            .body
-            .as_deref()
-            .unwrap_or("")
-            .trim_end_matches(python_space);
+        let folded = key(issue.body.as_deref().unwrap_or_default());
+        let body = folded.trim_end_matches(python_space);
         if !body.contains(PREFIX) {
             continue;
         }
