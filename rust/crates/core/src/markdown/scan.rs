@@ -120,6 +120,19 @@ impl Regions {
     }
 }
 
+pub(crate) fn code_mask(text: &str) -> Vec<bool> {
+    Regions::parse(text)
+        .bytes
+        .into_iter()
+        .map(|region| {
+            matches!(
+                region,
+                Region::InlineCode | Region::IndentedCode | Region::FencedCode
+            )
+        })
+        .collect()
+}
+
 fn line_start(text: &str, at: usize) -> usize {
     text[..at].rfind('\n').map_or(0, |newline| newline + 1)
 }

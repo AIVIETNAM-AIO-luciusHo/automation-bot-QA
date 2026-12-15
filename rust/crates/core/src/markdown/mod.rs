@@ -1,5 +1,6 @@
 pub(crate) mod decimal;
 mod scan;
+pub(crate) use scan::code_mask;
 mod table;
 
 use std::collections::{HashMap, HashSet};

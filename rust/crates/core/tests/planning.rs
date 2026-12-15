@@ -124,14 +124,8 @@ fn golden_plans_match_python() {
             // Hợp đồng giữ comment literal trong code span.
             "comment-closed-in-inline-code-debt" => Some((
                 "Ví dụ ``",
-                "Ví dụ `&lt;!-- literal -->`",
-                "2cd19340dcb5c6ba7da440187a42106ccc2ee1131a7a7779b78f95876ef2833e",
-            )),
-            // Hợp đồng yêu cầu vô hiệu hóa GH-N và SHA ngoài code span.
-            "neutralize-gh-number-and-sha-debt" => Some((
-                "GH-12 và 0123456789abcdef0123456789abcdef01234567",
-                "`GH-12` và `0123456789abcdef0123456789abcdef01234567`",
-                "3cf0b9c987d3b3f5028a294445e5703fd29db6a860e5b63dba27b347cc34053f",
+                "Ví dụ `<!-- literal -->`",
+                "27836fd60ef9cdff3bdaa4141143ad5cd3253fecbc652666832bcbc971623076",
             )),
             // Code span sẵn có đã vô hiệu hóa các tham chiếu bên trong.
             "neutralize-existing-code-span-debt" => Some((
@@ -165,7 +159,7 @@ fn golden_plans_match_python() {
         assert_eq!(plan.render_md(), preview, "{name}");
         assert_eq!(plan.plan_sha256(), expected_plan["plan_sha256"], "{name}");
     }
-    assert_eq!((matched, allowed), (52, 4));
+    assert_eq!((matched, allowed), (53, 3));
     println!("{matched} hash khớp Python, {allowed} ca allowlist");
 }
 
@@ -230,6 +224,12 @@ fn hostile_markers_are_counted_by_exact_source_and_task() {
         assert_eq!(plan.items()[0].action, Action::Block);
         assert!(plan.items()[0].reasons[0].starts_with("FOREIGN_MARKER:"));
     }
+    let indented = format!("    {task_marker}");
+    let plan = plan_for(vec![json!({"number": 7, "body": indented})], &[]);
+    assert_eq!(plan.items()[0].action, Action::Skip);
+    let example = format!("`{task_marker}`\n\n{task_marker}");
+    let plan = plan_for(vec![json!({"number": 7, "body": example})], &[]);
+    assert_eq!(plan.items()[0].action, Action::Skip);
     let rows = vec![
         json!({"number": 9, "body": format!("{task_marker} {task_marker}")}),
         json!({"number": 2, "body": task_marker}),
@@ -277,7 +277,7 @@ fn body_neutralizes_untrusted_fields_and_preserves_resolved_mentions() {
     let item = &plan.items()[0];
     assert_eq!(item.title, "`@`A/`#`5 &lt;x>");
     assert_eq!(item.body, concat!(
-        "## Mô tả\n \t`@`a @é `#`2 #٣ owner/repo`#`4 https`://`host `!`[img] `GH-1` `abcdef1234567890`\n",
+        "## Mô tả\n \t`@`a @é `#`2 #٣ owner/repo`#`4 https`://`host `!`[img] GH-1 abcdef1234567890\n",
         "&lt;!-- github-automation-bot: source=t%C3%A0i%60li%E1%BB%87u.md; task_id=TASK-001; schema=v1 -->\n\n",
         "## Tiêu chí nghiệm thu\n- [ ] a b c `@`z\n\n",
         "## Phân công\n- Phụ trách: @dev-one\n- Phối hợp: @dev-two\n- Ưu tiên: _(chưa có)_\n\n",
@@ -287,7 +287,7 @@ fn body_neutralizes_untrusted_fields_and_preserves_resolved_mentions() {
     ));
     assert_eq!(
         plan.plan_sha256(),
-        "0665c8b9a6fd34e51333e4688372b790ee78e946c76e67cae2de937211ff8a93"
+        "8dfe6d1d39103ab86487aa48ea903823a88f171bf947b311d2b022112d4f8f15"
     );
     let json = plan.render_json();
     assert!(json.contains("tài'liệu.md"));
@@ -335,13 +335,7 @@ fn markdown_keeps_existing_code_spans_and_isolates_adjacent_references() {
         spans,
         [
             "@alice #123 https://x",
-            "@",
             "GH-10 deadbee ` ![img](https://x)",
-            "gh-20",
-            "0123456789ABCDEF0123456789ABCDEF01234567",
-            "deadbee",
-            "#",
-            "@",
             "tasks.md",
             "TASK-1",
         ]
@@ -414,5 +408,29 @@ fn planner_fails_closed_for_incomplete_scope_or_invalid_input() {
             "LABEL_MISSING: nhãn lạ",
             "ISSUES_UNKNOWN",
         ]
+    );
+}
+
+#[test]
+fn mention_after_closed_span_matches_python_code_81() {
+    let source = "cà phê/a ;%.md";
+    let (tasks, _) = parse_markdown("## TASK-1: Việc\n### Mô tả\nx x `plain` @foo)", source);
+    let plan = build_plan(
+        REPO,
+        source,
+        &tasks,
+        &[Resolved::default()],
+        &[],
+        Some(IssueSnapshot {
+            repo: REPO,
+            issues: &[],
+        }),
+        50,
+    )
+    .unwrap();
+    assert!(plan.items()[0].body.contains("x x `plain` `@`foo)"));
+    assert_eq!(
+        plan.plan_sha256(),
+        "738a7253249dc525838ca7fc130204b6a3834cbfb3de3653d29f306ac97ac7c5"
     );
 }

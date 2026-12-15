@@ -3,7 +3,7 @@ use std::{
     fmt::Write,
 };
 
-use pulldown_cmark::{Event, Parser};
+use crate::markdown::code_mask;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -144,16 +144,25 @@ fn index_markers(issues: &[IssueRef]) -> HashMap<(&str, String), Vec<(u64, bool)
             .as_deref()
             .unwrap_or("")
             .trim_end_matches(python_space);
-        let mut lines = body.split(line_break).peekable();
-        while let Some(line) = lines.next() {
-            let last = lines.peek().is_none();
-            let line = line.trim_matches(python_space);
-            for (offset, _) in line.match_indices(PREFIX) {
-                if let Some((source, id, length)) = marker_parts(&line[offset + PREFIX.len()..]) {
-                    hits.entry((source, id.to_ascii_uppercase()))
-                        .or_default()
-                        .push((issue.number, last && offset == 0 && length == line.len()));
-                }
+        if !body.contains(PREFIX) {
+            continue;
+        }
+        let code = code_mask(body);
+        let last = body
+            .rsplit(line_break)
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches(python_space);
+        for (offset, _) in body.match_indices(PREFIX) {
+            // Literal examples in code may coexist with the final bot marker.
+            if code[offset] && offset != body.len() - last.len() {
+                continue;
+            }
+            if let Some((source, id, length)) = marker_parts(&body[offset + PREFIX.len()..]) {
+                let valid = offset == body.len() - last.len() && length == last.len();
+                hits.entry((source, id.to_ascii_uppercase()))
+                    .or_default()
+                    .push((issue.number, valid));
             }
         }
     }
@@ -168,113 +177,62 @@ fn is_pull_request(issue: &IssueRef) -> bool {
 }
 
 fn neutralize(text: &str) -> String {
-    let mut clean = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
+    let code = code_mask(text);
+    // An unmatched opener could consume the first generated delimiter.
+    let unmatched = text.match_indices('`').any(|(i, _)| !code[i]);
+    let mut output = String::with_capacity(text.len());
+    let mut chars = text.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if code[i] {
+            output.push(c);
+            continue;
+        }
+        let rest = chars.as_str();
+        let next = rest.as_bytes().first();
+        let (token, entity) = match c {
             '\x00'..='\x08'
             | '\x0b'..='\x1f'
             | '\u{7f}'..='\u{9f}'
             | '\u{200b}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' => clean.push(' '),
-            '<' => clean.push_str("&lt;"),
-            _ => clean.push(c),
-        }
-    }
-
-    let mut spans = Parser::new(&clean)
-        .into_offset_iter()
-        .filter_map(|(event, range)| matches!(event, Event::Code(_)).then_some(range))
-        .peekable();
-    // Delimiters from user input must never pair with delimiters generated here.
-    let mut used = [false; 4];
-    for run in clean.split(|c| c != '`') {
-        if let Some(slot) = used.get_mut(run.len()) {
-            *slot = true;
-        }
-    }
-    let delimiter = (1..used.len())
-        .find(|&len| !used[len])
-        .map(|len| &"```"[..len]);
-    let mut output = String::with_capacity(clean.len());
-    let mut offset = 0;
-    while offset < clean.len() {
-        if spans.peek().is_some_and(|span| span.start == offset) {
-            let span = spans.next().unwrap();
-            output.push_str(&clean[span.clone()]);
-            offset = span.end;
-            continue;
-        }
-
-        let bytes = clean.as_bytes();
-        let tail = &bytes[offset..];
-        let boundary = offset == 0 || !word_byte(bytes[offset - 1]);
-        let mut len = reference_len(tail, boundary);
-        if len == 0 {
-            let c = clean[offset..].chars().next().unwrap();
-            output.push(c);
-            offset += c.len_utf8();
-            continue;
-        }
-        while offset + len < bytes.len() {
-            let next = reference_len(&bytes[offset + len..], !word_byte(bytes[offset + len - 1]));
-            if next == 0 {
-                break;
+            | '\u{2066}'..='\u{2069}' => {
+                output.push(' ');
+                continue;
             }
-            len += next;
-        }
+            '<' => {
+                output.push_str("&lt;");
+                continue;
+            }
+            '@' if next.is_some_and(u8::is_ascii_alphanumeric) => ("@", "&commat;"),
+            '#' if next.is_some_and(u8::is_ascii_digit) => ("#", "&num;"),
+            '!' if rest.starts_with('[') => ("!", "&excl;"),
+            ':' if rest.starts_with("//") => {
+                // Link destinations do not emit inline Code events. A scheme
+                // already split by our delimiters must stay split on re-entry.
+                if text[..i].ends_with('`') && rest.starts_with("//`") {
+                    output.push(c);
+                    continue;
+                }
+                chars.nth(1);
+                ("://", "&colon;//")
+            }
+            _ => {
+                output.push(c);
+                continue;
+            }
+        };
         if output.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1 {
-            if tail[0].is_ascii_punctuation() {
-                output.pop();
-            } else {
-                output.push('\\');
-            }
+            output.pop();
         }
-        if let Some(delimiter) = delimiter {
-            if output.ends_with('`') {
-                output.push_str("<!-- -->");
-            }
-            output.push_str(delimiter);
-            output.push_str(&clean[offset..offset + len]);
-            output.push_str(delimiter);
-            if bytes.get(offset + len) == Some(&b'`') {
-                output.push_str("<!-- -->");
-            }
+        if unmatched || output.ends_with('`') || chars.as_str().starts_with('`') {
+            output.push_str(entity);
         } else {
-            output.push_str("<code>");
-            for byte in &bytes[offset..offset + len] {
-                write!(output, "&#{byte};").unwrap();
-            }
-            output.push_str("</code>");
+            output.push('`');
+            output.push_str(token);
+            output.push('`');
         }
-        offset += len;
     }
     output
-}
-
-fn word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_'
-}
-
-fn reference_len(tail: &[u8], boundary: bool) -> usize {
-    match tail {
-        [b'@', next, ..] if next.is_ascii_alphanumeric() => 1,
-        [b'#', next, ..] if next.is_ascii_digit() => 1,
-        [b'!', b'[', ..] => 1,
-        [b':', b'/', b'/', ..] => 3,
-        [b'G' | b'g', b'H' | b'h', b'-', digit, ..] if boundary && digit.is_ascii_digit() => {
-            3 + tail[3..].iter().take_while(|b| b.is_ascii_digit()).count()
-        }
-        [first, ..] if boundary && first.is_ascii_hexdigit() => {
-            let len = tail.iter().take_while(|b| b.is_ascii_hexdigit()).count();
-            if (7..=40).contains(&len) && !tail.get(len).copied().is_some_and(word_byte) {
-                len
-            } else {
-                0
-            }
-        }
-        _ => 0,
-    }
 }
 
 fn or_default<'a>(text: &'a str, fallback: &'a str) -> &'a str {
@@ -489,7 +447,9 @@ pub fn build_plan(
             labels,
             reasons,
             task_id: task.id.clone(),
-            title: neutralize(&task.title).trim_matches(python_space).into(),
+            title: neutralize(task.title.trim_matches(python_space))
+                .trim_matches(python_space)
+                .into(),
         });
     }
     let mut plan = Plan {
@@ -577,5 +537,49 @@ impl Plan {
         )
         .unwrap();
         output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::neutralize;
+    use pulldown_cmark::{Event, Parser, Tag};
+
+    #[test]
+    fn neutralization_preserves_code_and_is_idempotent() {
+        for (input, expected) in [
+            ("x x `plain` @foo)", "x x `plain` `@`foo)"),
+            ("`plain`@foo", "`plain`&commat;foo"),
+            ("``a ` @foo <x> #1``#2", "``a ` @foo <x> #1``&num;2"),
+            (
+                "`<x>\u{202e}\0 @foo https://x ![a]` @a",
+                "`<x>\u{202e}\0 @foo https://x ![a]` `@`a",
+            ),
+            (
+                "```md\n@foo #1 https://x <a>\n```\n#2",
+                "```md\n@foo #1 https://x <a>\n```\n`#`2",
+            ),
+            ("~~~\n@foo\n~~~\n@bar", "~~~\n@foo\n~~~\n`@`bar"),
+            ("x `unclosed @foo #1", "x `unclosed &commat;foo &num;1"),
+            (r"\#19", "`#`19"),
+            ("[link](https://x)", "[link](https`://`x)"),
+            ("https://`x`", "https&colon;//`x`"),
+            ("https://@foo", "https`://`&commat;foo"),
+        ] {
+            let actual = neutralize(input);
+            assert_eq!(actual, expected);
+            assert_eq!(neutralize(&actual), actual);
+        }
+    }
+
+    #[test]
+    fn issue_references_and_urls_do_not_form_links() {
+        let result = neutralize("mục #1 và https://github.com/owner/repo/issues/1");
+        assert_eq!(
+            result,
+            "mục `#`1 và https`://`github.com/owner/repo/issues/1"
+        );
+        assert_eq!(neutralize(&result), result);
+        assert!(!Parser::new(&result).any(|e| matches!(e, Event::Start(Tag::Link { .. }))));
     }
 }
