@@ -35,7 +35,12 @@ fn validate_exit_codes_and_no_artifacts() {
         assert!(text.contains(needle), "{text}");
     };
     run(&["--repo", "owner/repo"], "", 0, "0 BLOCK");
-    run(&["--check-github"], "", 2, "--repo");
+    run(
+        &["--check-github"],
+        "",
+        2,
+        "LỖI [MISSING_ARGS] --check-github cần --repo OWNER/REPO và --members.",
+    );
     run(
         &["--check-github", "--repo", "owner/repo"],
         "",

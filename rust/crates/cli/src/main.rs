@@ -113,7 +113,7 @@ async fn validate() -> Result<bool, String> {
     } = Cli::parse();
     let repo = repo.unwrap_or_default();
     if check_github && (repo.is_empty() || members.is_none()) {
-        return Err("--check-github cần --repo OWNER/REPO và --members.".into());
+        return Err("[MISSING_ARGS] --check-github cần --repo OWNER/REPO và --members.".into());
     }
     let root = std::path::Path::new(".");
     let text = read_markdown(root, &input).map_err(|e| format!("[{}] {e}", e.code()))?;

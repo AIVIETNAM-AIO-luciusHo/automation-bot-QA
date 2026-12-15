@@ -162,7 +162,7 @@ async fn page_and_total_limits() {
             "/labels",
             Reply::new(200)
                 .insert_header("Link", NEXT)
-                .set_body_string(format!("[]{:width$}", "", width = size - 2)),
+                .set_body_string(format!("[]{}", " ".repeat(size - 2))),
         )
         .await;
         assert_eq!(client.label_names(REPO).await.unwrap_err().code, code);
