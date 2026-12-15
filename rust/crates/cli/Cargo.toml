@@ -9,3 +9,5 @@ workspace = true
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 github-bot-core = { path = "../core" }
+github-bot-github = { path = "../github" }
+tokio.workspace = true
