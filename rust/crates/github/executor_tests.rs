@@ -36,11 +36,15 @@ impl Drop for Fixture {
 }
 
 fn plan(count: usize, blocked: bool) -> Plan {
+    plan_for_source(count, blocked, "tasks.md")
+}
+
+fn plan_for_source(count: usize, blocked: bool, source: &str) -> Plan {
     let tasks = (1..=count)
         .map(|n| Task {
             id: format!("TASK-{n}"),
             title: format!("Task {n}"),
-            source_file: "tasks.md".into(),
+            source_file: source.into(),
             description: "body-private".into(),
             labels: vec!["bug".into()],
             ..Task::default()
@@ -54,7 +58,7 @@ fn plan(count: usize, blocked: bool) -> Plan {
         .collect::<Vec<_>>();
     build_plan(
         REPO,
-        "tasks.md",
+        source,
         &tasks,
         &resolved,
         &[],
@@ -142,6 +146,10 @@ enum Mode {
 }
 
 async fn scenario(status: u16, appear: usize, mode: Mode) {
+    run_scenario(status, appear, mode, "tasks.md", None).await;
+}
+
+async fn run_scenario(status: u16, appear: usize, mode: Mode, source: &str, body: Option<&str>) {
     let drop_assignee = mode == Mode::DropAssignee;
     let timeout = mode == Mode::Timeout;
     let dir = Fixture::new();
@@ -157,7 +165,7 @@ async fn scenario(status: u16, appear: usize, mode: Mode) {
             .build()
             .unwrap();
     }
-    let p = plan(if status == 201 && !timeout { 2 } else { 3 }, false);
+    let p = plan_for_source(if status == 201 && !timeout { 2 } else { 3 }, false, source);
     for (suffix,reply) in [
         ("",Reply::new(200).set_body_json(json!({"full_name":REPO,"archived":false,"has_issues":true,"permissions":{"push":true}}))),
         ("/assignees/dev",Reply::new(204)),
@@ -165,8 +173,7 @@ async fn scenario(status: u16, appear: usize, mode: Mode) {
         Mock::given(method("GET")).and(path(format!("/repos/{REPO}{suffix}"))).respond_with(reply).mount(&server).await;
     }
     let reads = AtomicUsize::new(0);
-    let existing =
-        json!([{"number":11,"state":"closed","html_url":"url","body":p.items()[0].body}]);
+    let existing = json!([{"number":11,"state":"closed","html_url":"url","body":body.unwrap_or(&p.items()[0].body)}]);
     let endpoint = format!("/repos/{REPO}/issues");
     Mock::given(method("GET"))
         .and(path(endpoint.clone()))
@@ -398,4 +405,44 @@ async fn wire_timeout_no_retry() {
 #[tokio::test]
 async fn wire_concurrent_apply() {
     scenario(201, usize::MAX, Mode::Concurrent).await;
+}
+
+fn marker_cases() -> Vec<(&'static str, String)> {
+    use github_bot_core::planning::marker;
+    let m = marker("tasks.md", "TASK-1");
+    vec![
+        ("tasks.md", marker("TASKS.md", "task-1")),
+        ("tasks.md", format!("```md\n{m}\n```")),
+        ("tasks.md", format!("`{m}`")),
+        ("tasks.md", format!("trước {m} sau")),
+        ("tasks.md", format!("<!-- {m} -->")),
+        (
+            "tasks.md",
+            format!("{}\n{m}\n{m}", marker("tasks.md", "TASK-99")),
+        ),
+        ("Cà Straße.md", marker("CA\u{300} STRASSE.MD", "TASK-1")),
+        ("tasks.md", marker("other.md", "TASK-1")),
+    ]
+}
+
+#[test]
+fn conflicts_anywhere_in_issue_body() {
+    for (source, body) in marker_cases() {
+        let p = plan_for_source(1, false, source);
+        let issue = IssueRef {
+            number: 1,
+            body: Some(body),
+            pull_request: Value::Null,
+        };
+        assert!(p.has_conflict(&[issue], p.items()));
+    }
+}
+
+#[tokio::test]
+async fn wire_markers_prevent_all_posts() {
+    for (source, body) in marker_cases() {
+        for appear in [1, 2] {
+            run_scenario(201, appear, Mode::Normal, source, Some(&body)).await;
+        }
+    }
 }

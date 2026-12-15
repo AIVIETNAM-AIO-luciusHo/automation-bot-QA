@@ -4,10 +4,12 @@ use std::{
 };
 
 use crate::markdown::code_mask;
+use caseless::Caseless;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::{markdown::decimal::is_decimal_digit, Diagnostic, Level, Priority, Resolved, Task};
 
@@ -136,7 +138,37 @@ fn marker_parts(rest: &str) -> Option<(&str, &str, usize)> {
     ))
 }
 
-fn index_markers(issues: &[IssueRef]) -> HashMap<(&str, String), Vec<(u64, bool)>> {
+fn key(text: &str) -> String {
+    text.nfd().default_case_fold().nfc().collect()
+}
+
+// Marker v1 lưu đường dẫn dưới dạng UTF-8 percent-encoded.
+fn decoded_source(source: &str) -> Option<String> {
+    let mut bytes = source.bytes();
+    let mut decoded = Vec::with_capacity(source.len());
+    while let Some(byte) = bytes.next() {
+        decoded.push(if byte == b'%' {
+            let high = char::from(bytes.next()?).to_digit(16)?;
+            let low = char::from(bytes.next()?).to_digit(16)?;
+            (high * 16 + low) as u8
+        } else {
+            byte
+        });
+    }
+    String::from_utf8(decoded).ok()
+}
+
+enum MarkerKind {
+    Final,
+    Embedded,
+    Foreign,
+}
+
+fn index_markers(
+    issues: &[IssueRef],
+    source_file: &str,
+) -> HashMap<String, Vec<(u64, MarkerKind)>> {
+    let expected = key(source_file);
     let mut hits = HashMap::<_, Vec<_>>::new();
     for issue in issues {
         if is_pull_request(issue) {
@@ -150,22 +182,21 @@ fn index_markers(issues: &[IssueRef]) -> HashMap<(&str, String), Vec<(u64, bool)
         if !body.contains(PREFIX) {
             continue;
         }
-        let code = code_mask(body);
         let last = body
             .rsplit(line_break)
             .next()
             .unwrap_or_default()
             .trim_start_matches(python_space);
         for (offset, _) in body.match_indices(PREFIX) {
-            // Literal examples in code may coexist with the final bot marker.
-            if code[offset] && offset != body.len() - last.len() {
-                continue;
-            }
             if let Some((source, id, length)) = marker_parts(&body[offset + PREFIX.len()..]) {
-                let valid = offset == body.len() - last.len() && length == last.len();
-                hits.entry((source, id.to_ascii_uppercase()))
-                    .or_default()
-                    .push((issue.number, valid));
+                let kind = if !decoded_source(source).is_some_and(|path| key(&path) == expected) {
+                    MarkerKind::Foreign
+                } else if offset == body.len() - last.len() && length == last.len() {
+                    MarkerKind::Final
+                } else {
+                    MarkerKind::Embedded
+                };
+                hits.entry(key(id)).or_default().push((issue.number, kind));
             }
         }
     }
@@ -355,10 +386,8 @@ pub fn build_plan(
         .filter(|d| d.task_id.is_none())
         .map(|d| d.code.clone())
         .collect::<Vec<_>>();
-    let issues = snapshot
-        .as_ref()
-        .filter(|snapshot| snapshot.repo.eq_ignore_ascii_case(repo))
-        .map(|snapshot| snapshot.issues);
+    let wrong_repo = snapshot.as_ref().is_some_and(|s| key(s.repo) != key(repo));
+    let issues = snapshot.as_ref().map(|snapshot| snapshot.issues);
     let malformed = issues.is_some_and(|issues| {
         issues
             .iter()
@@ -366,9 +395,8 @@ pub fn build_plan(
     });
     let hits = issues
         .filter(|_| !malformed && global.is_empty())
-        .map(index_markers)
+        .map(|issues| index_markers(issues, source_file))
         .unwrap_or_default();
-    let source = encoded_source(source_file);
     let mut items = Vec::with_capacity(tasks.len());
     for (task, resolved) in tasks.iter().zip(resolved) {
         let mut reasons = resolved
@@ -399,7 +427,9 @@ pub fn build_plan(
         if global.is_empty() {
             if malformed {
                 reasons.push("BAD_RESPONSE".into());
-            } else if issues.is_none() {
+            } else if wrong_repo && hits.contains_key(&key(&task.id)) {
+                reasons.push("FOREIGN_MARKER: marker thuộc repo khác".into());
+            } else if issues.is_none() || wrong_repo {
                 reasons.push("ISSUES_UNKNOWN".into());
             }
         }
@@ -407,16 +437,19 @@ pub fn build_plan(
         let action = if !reasons.is_empty() {
             Action::Block
         } else {
-            match hits
-                .get(&(source.as_str(), task.id.to_ascii_uppercase()))
-                .map(Vec::as_slice)
-            {
-                Some([(number, true)]) => {
+            match hits.get(&key(&task.id)).map(Vec::as_slice) {
+                Some([(number, MarkerKind::Final)]) => {
                     issue_number = Some(*number);
                     reasons.push("EXISTS: issue đã có (UPDATE thuộc M4)".into());
                     Action::Skip
                 }
-                Some([(number, false)]) => {
+                Some([(number, MarkerKind::Foreign)]) => {
+                    reasons.push(format!(
+                        "FOREIGN_MARKER: marker khác nguồn ở issue #{number}"
+                    ));
+                    Action::Block
+                }
+                Some([(number, MarkerKind::Embedded)]) => {
                     reasons.push(format!(
                         "FOREIGN_MARKER: marker nằm giữa body issue #{number}, không phải của bot"
                     ));
@@ -478,12 +511,10 @@ impl Plan {
     }
 
     pub fn has_conflict(&self, issues: &[IssueRef], items: &[PlanItem]) -> bool {
-        let hits = index_markers(issues);
-        let source = encoded_source(&self.source_file);
-        items.iter().any(|i| {
-            i.action == Action::Create
-                && hits.contains_key(&(source.as_str(), i.task_id.to_ascii_uppercase()))
-        })
+        let hits = index_markers(issues, &self.source_file);
+        items
+            .iter()
+            .any(|i| i.action == Action::Create && hits.contains_key(&key(&i.task_id)))
     }
 
     pub fn load_approved(
