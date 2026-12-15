@@ -31,7 +31,7 @@ pub struct IssueSnapshot<'a> {
     pub issues: &'a [IssueRef],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Action {
     Create,
@@ -52,11 +52,13 @@ impl Action {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct PlanItem {
     pub action: Action,
     pub assignees: Vec<String>,
     pub body: String,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub issue_number: Option<u64>,
     pub labels: Vec<String>,
     pub reasons: Vec<String>,
@@ -64,12 +66,13 @@ pub struct PlanItem {
     pub title: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
     items: Vec<PlanItem>,
     plan_sha256: String,
     repo: String,
-    schema_version: &'static str,
+    schema_version: String,
     source_file: String,
 }
 
@@ -456,20 +459,110 @@ pub fn build_plan(
         items,
         plan_sha256: String::new(),
         repo: repo.into(),
-        schema_version: "plan-v1",
+        schema_version: "plan-v1".into(),
         source_file: source_file.into(),
     };
-    let mut value = plan.sorted_value();
-    value
-        .as_object_mut()
-        .expect("plan là object")
-        .remove("plan_sha256");
-    let compact = value.to_string();
-    plan.plan_sha256 = format!("{:x}", Sha256::digest(compact.as_bytes()));
+    plan.plan_sha256 = plan.digest();
     Ok(plan)
 }
 
 impl Plan {
+    fn digest(&self) -> String {
+        let mut value = self.sorted_value();
+        value.as_object_mut().unwrap().remove("plan_sha256");
+        format!("{:x}", Sha256::digest(value.to_string()))
+    }
+
+    pub fn repo(&self) -> &str {
+        &self.repo
+    }
+
+    pub fn has_conflict(&self, issues: &[IssueRef], items: &[PlanItem]) -> bool {
+        let hits = index_markers(issues);
+        let source = encoded_source(&self.source_file);
+        items.iter().any(|i| {
+            i.action == Action::Create
+                && hits.contains_key(&(source.as_str(), i.task_id.to_ascii_uppercase()))
+        })
+    }
+
+    pub fn load_approved(
+        path: &std::path::Path,
+        hash: &str,
+        repo: &str,
+    ) -> Result<Self, &'static str> {
+        if hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err("[INVALID_HASH] Cần --approve-hash gồm 64 ký tự hex thường.");
+        }
+        if path.is_symlink() {
+            return Err("[INVALID_PLAN] Từ chối symlink.");
+        }
+        let text = crate::read_workspace_text(std::path::Path::new("."), path, &["json"])
+            .map_err(|_| "[INVALID_PLAN] Không đọc được plan trong workspace.")?;
+        let plan: Self =
+            serde_json::from_str(&text).map_err(|_| "[INVALID_PLAN] Sai cấu trúc plan.")?;
+        if plan.digest() != hash || plan.plan_sha256 != hash {
+            return Err("[HASH_MISMATCH] Hash không khớp, hãy chạy lại plan.");
+        }
+        if !plan.repo.eq_ignore_ascii_case(repo) {
+            return Err("[REPO_MISMATCH] --repo khác repo trong plan.");
+        }
+        if plan.schema_version != "plan-v1"
+            || !(1..=50).contains(&plan.items.len())
+            || plan.source_file.is_empty()
+            || plan.source_file.chars().any(line_break)
+        {
+            return Err("[INVALID_PLAN] Sai phiên bản, nguồn hoặc số task.");
+        }
+        let mut ids = HashSet::new();
+        for i in &plan.items {
+            if i.action == Action::Block {
+                return Err("[PLAN_BLOCKED] Plan có BLOCK, từ chối toàn bộ.");
+            }
+            let tail = i
+                .task_id
+                .trim_start_matches(|c: char| c.is_ascii_alphabetic());
+            let digits = tail.strip_prefix('-').unwrap_or(tail);
+            if i.task_id.len() > 64
+                || tail == i.task_id
+                || digits.is_empty()
+                || !digits.chars().all(is_decimal_digit)
+                || !ids.insert(i.task_id.to_ascii_uppercase())
+            {
+                return Err("[INVALID_PLAN] ID task sai hoặc trùng.");
+            }
+            if i.action == Action::Skip && i.issue_number.is_some_and(|n| n > 0) {
+                continue;
+            }
+            let unsafe_char = |c: char| {
+                c.is_control()
+                    || matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            };
+            if i.action != Action::Create
+                || i.issue_number.is_some()
+                || !i.reasons.is_empty()
+                || i.title.trim().is_empty()
+                || i.title.chars().count() > 256
+                || i.title.chars().any(unsafe_char)
+                || i.assignees.len() > MAX_ASSIGNEES
+                || !i.assignees.iter().all(|a| crate::valid_login(a))
+                || i.labels.iter().any(|l| {
+                    l.trim().is_empty() || l.chars().count() > 50 || l.chars().any(unsafe_char)
+                })
+                || i.body.trim_end().lines().last().map(str::trim)
+                    != Some(marker(&plan.source_file, &i.task_id).as_str())
+                || i.body.matches("<!-- github-automation-bot:").count() != 1
+            {
+                return Err("[INVALID_PLAN] Hành động hoặc nội dung task không hợp lệ.");
+            }
+        }
+        Ok(plan)
+    }
+
     pub fn items(&self) -> &[PlanItem] {
         &self.items
     }

@@ -95,7 +95,10 @@ async fn check(
                 diagnostics.push(block(
                     error(
                         "NOT_ASSIGNABLE",
-                        &format!("Không thể phân công cho {login:?}."),
+                        &format!(
+                            "{}: '{login}' không thể được assign trong '{repo}'.",
+                            task.id
+                        ),
                     ),
                     Some(task),
                 ))
@@ -109,7 +112,10 @@ async fn check(
                 if !names.contains(&fold(label)) {
                     let shown: String = label.chars().take(50).collect();
                     diagnostics.push(block(
-                        error("LABEL_MISSING", &format!("Nhãn {shown:?} không tồn tại.")),
+                        error(
+                            "LABEL_MISSING",
+                            &format!("{}: label '{shown}' không tồn tại trong '{repo}'.", task.id),
+                        ),
                         Some(task),
                     ))
                 }

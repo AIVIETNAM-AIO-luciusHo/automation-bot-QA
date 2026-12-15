@@ -24,6 +24,28 @@ enum Command {
 
 #[derive(Subcommand)]
 enum IssuesCommand {
+    /// Lập kế hoạch, chỉ đọc GitHub.
+    Plan {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        members: PathBuf,
+        #[arg(long)]
+        repo: String,
+        #[arg(long)]
+        output_dir: PathBuf,
+    },
+    /// Tạo issue theo kế hoạch đã duyệt.
+    Apply {
+        #[arg(long)]
+        plan: PathBuf,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "")]
+        approve_hash: String,
+        #[arg(long)]
+        write: bool,
+    },
     /// Kiểm tra nhiệm vụ Markdown, mặc định ngoại tuyến.
     Validate {
         #[arg(long)]
@@ -88,7 +110,7 @@ fn report(diags: &[Diagnostic], kind: &str) -> usize {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match validate().await {
+    match run().await {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(message) => {
@@ -98,19 +120,28 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn validate() -> Result<bool, String> {
-    let Cli {
-        command:
-            Command::Issues {
-                command:
-                    IssuesCommand::Validate {
-                        input,
-                        members,
-                        check_github,
-                        repo,
-                    },
-            },
-    } = Cli::parse();
+async fn run() -> Result<bool, String> {
+    let Command::Issues { command } = Cli::parse().command;
+    let (input, members, repo, check_github, output) = match command {
+        IssuesCommand::Apply {
+            plan,
+            repo,
+            approve_hash,
+            write,
+        } => return github_bot_github::apply_plan(&plan, &approve_hash, write, &repo).await,
+        IssuesCommand::Validate {
+            input,
+            members,
+            repo,
+            check_github,
+        } => (input, members, repo, check_github, None),
+        IssuesCommand::Plan {
+            input,
+            members,
+            repo,
+            output_dir,
+        } => (input, Some(members), Some(repo), true, Some(output_dir)),
+    };
     let repo = repo.unwrap_or_default();
     if check_github && (repo.is_empty() || members.is_none()) {
         return Err("[MISSING_ARGS] --check-github cần --repo OWNER/REPO và --members.".into());
@@ -121,7 +152,20 @@ async fn validate() -> Result<bool, String> {
         .map(|p| load_members(root, &p))
         .transpose()
         .map_err(|e| format!("[{}] {e}", e.code()))?;
-    let (tasks, diags) = parse_markdown(&text, &input.to_string_lossy());
+    let source = if output.is_some() {
+        let root = root
+            .canonicalize()
+            .map_err(|_| "[IO] Không đọc được workspace.")?;
+        root.join(&input)
+            .strip_prefix(root)
+            .ok()
+            .and_then(|p| p.to_str())
+            .ok_or("[INVALID_SOURCE] Sai đường dẫn nguồn.")?
+            .to_owned()
+    } else {
+        input.to_string_lossy().into_owned()
+    };
+    let (tasks, diags) = parse_markdown(&text, &source);
     let errors = report(&diags, "ERROR");
     let mut warnings = diags.len() - errors;
     let mut blocks = 0;
@@ -135,16 +179,143 @@ async fn validate() -> Result<bool, String> {
             resolved.push(r);
         }
     }
+    if output.is_some() && errors > 0 {
+        return Ok(false);
+    }
     if check_github {
         let client = GitHubClient::from_env().map_err(|e| format!("[{}] {}", e.code, e.message))?;
-        blocks += report(
-            &validate_against_github(&client, &repo, &tasks, &resolved).await,
-            "BLOCK",
-        );
+        let mut diagnostics = validate_against_github(&client, &repo, &tasks, &resolved).await;
+        blocks += report(&diagnostics, "BLOCK");
+        if let Some(dir) = output {
+            use github_bot_core::planning::{build_plan, Action, IssueSnapshot};
+            let issues = if diagnostics.iter().any(|d| d.task_id.is_none()) {
+                None
+            } else {
+                match client.list_issues(&repo).await {
+                    Ok(rows) => Some(rows),
+                    Err(e) => {
+                        println!("BLOCK [{}] {}", e.code, e.message);
+                        diagnostics.push(Diagnostic {
+                            code: e.code.into(),
+                            level: Level::Error,
+                            line: None,
+                            task_id: None,
+                            message: Some(e.message),
+                        });
+                        None
+                    }
+                }
+            };
+            let snapshot = issues.as_deref().map(|issues| IssueSnapshot {
+                repo: &repo,
+                issues,
+            });
+            let plan = build_plan(
+                &repo,
+                &source,
+                &tasks,
+                &resolved,
+                &diagnostics,
+                snapshot,
+                50,
+            )
+            .map_err(|e| format!("[PLAN_ERROR] {e}"))?;
+            save(&dir, &plan)
+                .map_err(|_| "[OUTPUT_ERROR] Không ghi được artifact mới trong workspace.")?;
+            let count = |a| plan.items().iter().filter(|i| i.action == a).count();
+            println!(
+                "{} task, {} CREATE, {} SKIP, {} BLOCK.\nplan_sha256: {}",
+                tasks.len(),
+                count(Action::Create),
+                count(Action::Skip),
+                count(Action::Block),
+                plan.plan_sha256()
+            );
+            return Ok(count(Action::Block) == 0 && blocks == 0 && issues.is_some());
+        }
     }
     println!(
         "{} task, {errors} lỗi, {warnings} cảnh báo, {blocks} BLOCK.",
         tasks.len()
     );
     Ok(errors + blocks == 0)
+}
+
+fn save(dir: &std::path::Path, plan: &github_bot_core::planning::Plan) -> std::io::Result<()> {
+    use std::{fs, io::Write, path::Component};
+    let mut current = std::env::current_dir()?.canonicalize()?;
+    let target = current.join(dir);
+    let relative = target
+        .strip_prefix(&current)
+        .map_err(std::io::Error::other)?;
+    for part in relative.components() {
+        match part {
+            Component::Normal(name) => current.push(name),
+            Component::CurDir => continue,
+            _ => return Err(std::io::ErrorKind::InvalidInput.into()),
+        }
+        if current.is_symlink() {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        if !current.exists() {
+            fs::create_dir(&current)?;
+        }
+    }
+    let preview = current.join("PREVIEW.md");
+    let json = current.join("plan.json");
+    if [&preview, &json]
+        .iter()
+        .any(|p| p.is_symlink() || (p.exists() && !p.is_file()))
+    {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    // Thay từng artifact bằng rename để không ghi xuyên hard link.
+    for (path, text) in [(preview, plan.render_md()), (json, plan.render_json())] {
+        let temp = path.with_extension(format!("tmp-{}", std::process::id()));
+        let mut file = fs::File::create_new(&temp)?;
+        if let Err(e) = file
+            .write_all(text.as_bytes())
+            .and_then(|_| fs::rename(&temp, &path))
+        {
+            let _ = fs::remove_file(&temp);
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn golden_artifacts_round_trip() {
+    use github_bot_core::{
+        planning::{build_plan, IssueSnapshot, Plan},
+        Directory,
+    };
+    use std::fs;
+    let repo = "owner/repo";
+    let (tasks,diags)=parse_markdown("## TASK-012: Kiểm tra tạo issue mẫu\n- Phụ trách: TV01\n\n### Mô tả\nNội dung giả cho lần kiểm tra BOT-012.\n","tasks.md");
+    assert!(diags.is_empty());
+    let directory =
+        Directory::from_text("members:\n  TV01: {display_name: Nguyễn An, github: example-dev-1}")
+            .unwrap();
+    let resolved = [resolve_task(&tasks[0], &directory, false)];
+    let plan = build_plan(
+        repo,
+        "tasks.md",
+        &tasks,
+        &resolved,
+        &[],
+        Some(IssueSnapshot { repo, issues: &[] }),
+        50,
+    )
+    .unwrap();
+    let dir = PathBuf::from(format!("r6-golden-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    save(&dir, &plan).unwrap();
+    let hash = "9d420592298877051f683aa9ecf0e3297b8454043d8e1d25ec635672081363a1";
+    let loaded = Plan::load_approved(&dir.join("plan.json"), hash, repo).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.join("PREVIEW.md")).unwrap(),
+        loaded.render_md()
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
