@@ -133,12 +133,31 @@ fn conflicts_and_response_checks() {
     }
 }
 
-async fn scenario(status: u16, appear: usize, drop_assignee: bool) {
+#[derive(PartialEq)]
+enum Mode {
+    Normal,
+    DropAssignee,
+    Timeout,
+    Concurrent,
+}
+
+async fn scenario(status: u16, appear: usize, mode: Mode) {
+    let drop_assignee = mode == Mode::DropAssignee;
+    let timeout = mode == Mode::Timeout;
     let dir = Fixture::new();
     let server = MockServer::start().await;
     let mut client = GitHubClient::new(SECRET).unwrap();
     client.base = server.uri();
-    let p = plan(if status == 201 { 2 } else { 3 }, false);
+    if timeout {
+        client.http = reqwest::Client::builder()
+            .no_proxy()
+            .retry(reqwest::retry::never())
+            .redirect(Policy::none())
+            .timeout(Duration::from_secs(1))
+            .build()
+            .unwrap();
+    }
+    let p = plan(if status == 201 && !timeout { 2 } else { 3 }, false);
     for (suffix,reply) in [
         ("",Reply::new(200).set_body_json(json!({"full_name":REPO,"archived":false,"has_issues":true,"permissions":{"push":true}}))),
         ("/assignees/dev",Reply::new(204)),
@@ -170,7 +189,11 @@ async fn scenario(status: u16, appear: usize, drop_assignee: bool) {
                 req.body_json::<Value>().unwrap()["title"],
                 format!("Task {n}")
             );
-            if n == 2 && status != 201 {
+            if n == 2 && timeout {
+                Reply::new(201)
+                    .set_body_json(created(n))
+                    .set_delay(Duration::from_secs(3))
+            } else if n == 2 && status != 201 {
                 Reply::new(status).set_body_string(SECRET)
             } else {
                 let mut response = created(n);
@@ -189,14 +212,22 @@ async fn scenario(status: u16, appear: usize, drop_assignee: bool) {
         })
         .mount(&server)
         .await;
-    let result = execute(&client, &p, &dir.file()).await;
+    let file = dir.file();
+    let result = if mode == Mode::Concurrent {
+        let (a, b) = tokio::join!(execute(&client, &p, &file), execute(&client, &p, &file));
+        let (winner, loser) = if a.is_ok() { (a, b) } else { (b, a) };
+        assert!(loser.unwrap_err().contains("AUDIT_OPEN"));
+        winner
+    } else {
+        execute(&client, &p, &file).await
+    };
     if appear == 1 {
         assert!(result.unwrap_err().contains("chạy lại plan"));
         return;
     }
     assert_eq!(
         result.unwrap(),
-        status == 201 && appear > 2 && !drop_assignee
+        status == 201 && appear > 2 && !drop_assignee && !timeout
     );
     let log =
         fs::read_to_string(dir.0.join(format!("audit-{}.jsonl", &p.plan_sha256()[..8]))).unwrap();
@@ -214,6 +245,9 @@ async fn scenario(status: u16, appear: usize, drop_assignee: bool) {
     if drop_assignee {
         assert!(log.contains("ASSIGNEE_MISMATCH"));
         assert_eq!(rows[1]["action"], "not_attempted");
+    } else if timeout {
+        assert!(rows[1]["error"].as_str().unwrap().contains("NETWORK"));
+        assert_eq!(rows[2]["action"], "not_attempted");
     } else if status == 201 {
         assert_eq!(rows[1]["issue_number"], 2);
     } else {
@@ -227,20 +261,20 @@ async fn scenario(status: u16, appear: usize, drop_assignee: bool) {
 
 #[tokio::test]
 async fn wire_success() {
-    scenario(201, usize::MAX, false).await;
+    scenario(201, usize::MAX, Mode::Normal).await;
 }
 #[tokio::test]
 async fn wire_stale() {
-    scenario(201, 1, false).await;
+    scenario(201, 1, Mode::Normal).await;
 }
 #[tokio::test]
 async fn wire_race() {
-    scenario(201, 2, false).await;
+    scenario(201, 2, Mode::Normal).await;
 }
 #[tokio::test]
 async fn wire_partial_failure() {
-    for status in [403, 422, 500, 503] {
-        scenario(status, usize::MAX, false).await;
+    for status in [403, 422, 429, 500, 503] {
+        scenario(status, usize::MAX, Mode::Normal).await;
     }
 }
 
@@ -287,5 +321,81 @@ fn only_executor_can_write() {
 
 #[tokio::test]
 async fn wire_dropped_assignee() {
-    scenario(201, usize::MAX, true).await;
+    scenario(201, usize::MAX, Mode::DropAssignee).await;
+}
+
+#[tokio::test]
+async fn offline_partial_failure_stops_and_preserves_audit() {
+    let p = plan(3, false);
+    for (status, code) in [
+        (403, "FORBIDDEN"),
+        (422, "VALIDATION_FAILED"),
+        (429, "RATE_LIMITED"),
+        (500, "SERVER_ERROR"),
+        (503, "SERVER_ERROR"),
+        (201, "ASSIGNEE_MISMATCH"),
+    ] {
+        let dir = Fixture::new();
+        let audit = dir.0.join(format!("audit-{}.jsonl", &p.plan_sha256()[..8]));
+        let mut calls = 0;
+        let ok = run_tasks(&p, &dir.file(), |item| {
+            calls += 1;
+            assert_eq!(item.task_id, format!("TASK-{calls}"));
+            let mut data = created(calls);
+            let response = if calls == 1 {
+                verify(REPO, item, &data)
+            } else {
+                let first: Value = serde_json::from_slice(&fs::read(&audit).unwrap()).unwrap();
+                assert_eq!(first["issue_number"], 1);
+                data["assignees"] = json!([]);
+                check_status(status).and_then(|()| verify(REPO, item, &data))
+            };
+            std::future::ready(response)
+        })
+        .await
+        .unwrap();
+        assert!(!ok);
+        assert_eq!(calls, 2);
+        let log = fs::read_to_string(audit).unwrap();
+        assert!(!log.contains(SECRET) && !log.contains("body-private"));
+        let rows: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[1]["error"].as_str().unwrap().contains(code));
+        assert_eq!(rows[2]["action"], "not_attempted");
+    }
+}
+
+#[tokio::test]
+async fn offline_concurrent_apply_only_one_writer() {
+    let dir = Fixture::new();
+    let file = dir.file();
+    let p = plan(2, false);
+    let calls = AtomicUsize::new(0);
+    let apply = || {
+        run_tasks(&p, &file, |item| async {
+            tokio::task::yield_now().await;
+            let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+            verify(REPO, item, &created(n))
+        })
+    };
+    let (a, b) = tokio::join!(apply(), apply());
+    let results = [a, b];
+    assert_eq!(results.iter().filter(|r| **r == Ok(true)).count(), 1);
+    assert!(results
+        .iter()
+        .any(|r| r.as_ref().is_err_and(|e| e.contains("AUDIT_OPEN"))));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn wire_timeout_no_retry() {
+    scenario(201, usize::MAX, Mode::Timeout).await;
+}
+
+#[tokio::test]
+async fn wire_concurrent_apply() {
+    scenario(201, usize::MAX, Mode::Concurrent).await;
 }

@@ -68,6 +68,14 @@ async fn execute(
     if plan.has_conflict(&issues, plan.items()) {
         return Err("[STALE_PLAN] Đã có issue cùng khóa, hãy chạy lại plan.".into());
     }
+    run_tasks(plan, path, |item| create(client, plan, item)).await
+}
+
+async fn run_tasks<'a, F: std::future::Future<Output = Result<Value>>>(
+    plan: &'a Plan,
+    path: &Path,
+    mut create_one: impl FnMut(&'a PlanItem) -> F,
+) -> std::result::Result<bool, String> {
     let mut log = open_audit(path, plan.plan_sha256())?;
     let mut failed = false;
     for item in plan.items() {
@@ -76,7 +84,7 @@ async fn execute(
         } else if item.action == Action::Skip {
             json!({"action":"skip_existing","issue_number":item.issue_number})
         } else {
-            match create(client, plan, item).await {
+            match create_one(item).await {
                 Ok(row) => row,
                 Err(e) => json!({"action":"error","error":describe(e)}),
             }
@@ -152,6 +160,19 @@ async fn create(client: &GitHubClient, plan: &Plan, item: &PlanItem) -> Result<V
         .await
         .map_err(network)?;
     let status = response.status().as_u16();
+    check_status(status)?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(network)? {
+        if chunk.len() > MAX_BODY - body.len() {
+            return Err(bad("Phản hồi quá lớn."));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let data = serde_json::from_slice(&body).map_err(|_| bad("Phản hồi tạo issue sai JSON."))?;
+    verify(repo, item, &data)
+}
+
+fn check_status(status: u16) -> Result<()> {
     if status != 201 {
         let code = match status {
             401 => "AUTH_FAILED",
@@ -167,15 +188,7 @@ async fn create(client: &GitHubClient, plan: &Plan, item: &PlanItem) -> Result<V
             &format!("HTTP {status}, chưa xác nhận tạo issue."),
         ));
     }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(network)? {
-        if chunk.len() > MAX_BODY - body.len() {
-            return Err(bad("Phản hồi quá lớn."));
-        }
-        body.extend_from_slice(&chunk);
-    }
-    let data = serde_json::from_slice(&body).map_err(|_| bad("Phản hồi tạo issue sai JSON."))?;
-    verify(repo, item, &data)
+    Ok(())
 }
 
 fn verify(repo: &str, item: &PlanItem, data: &Value) -> Result<Value> {
