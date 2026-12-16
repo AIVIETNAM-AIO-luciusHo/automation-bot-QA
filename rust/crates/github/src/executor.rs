@@ -23,7 +23,9 @@ pub async fn apply_plan(
     {
         return Err("[INVALID_PLAN] Plan nằm ngoài workspace.".into());
     }
-    let client = GitHubClient::from_env().map_err(describe)?;
+    let client = GitHubClient::from_env()
+        .and_then(|c| c.with_concurrency(1))
+        .map_err(describe)?;
     execute(&client, &plan, &path).await
 }
 

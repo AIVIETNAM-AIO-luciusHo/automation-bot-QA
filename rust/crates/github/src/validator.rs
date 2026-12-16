@@ -73,24 +73,81 @@ async fn check(
             "Token thiếu quyền push/triage để phân công.",
         ));
     }
+    let mut seen = std::collections::HashSet::new();
+    let mut jobs = Vec::new();
+    for (_, r) in eligible.clone() {
+        for login in &r.assignees {
+            if seen.insert(login.to_ascii_lowercase()) {
+                jobs.push(Some(login.clone()));
+            }
+        }
+    }
+    if eligible.clone().any(|(task, _)| !task.labels.is_empty()) {
+        jobs.push(None);
+    }
+    enum Checked {
+        Login(String, bool),
+        Labels(std::collections::HashSet<String>),
+    }
     let mut cache = HashMap::new();
+    let mut labels = None;
+    let mut running = tokio::task::JoinSet::new();
+    let mut jobs = jobs.into_iter().enumerate();
+    let mut handles = std::collections::BTreeMap::new();
+    let mut failure = None;
+    loop {
+        while failure.is_none() && running.len() < client.reads.limit {
+            let Some((index, job)) = jobs.next() else {
+                break;
+            };
+            let client = client.clone();
+            let repo = repo.to_owned();
+            let handle = running.spawn(async move {
+                let result = match job {
+                    Some(login) => client
+                        .can_assign(&repo, &login)
+                        .await
+                        .map(|ok| Checked::Login(login.to_ascii_lowercase(), ok)),
+                    None => client.label_names(&repo).await.map(Checked::Labels),
+                };
+                (index, result)
+            });
+            handles.insert(index, handle);
+        }
+        let Some(result) = running.join_next().await else {
+            break;
+        };
+        let (index, result) = match result {
+            Ok(row) => row,
+            Err(e) if e.is_cancelled() && failure.is_some() => continue,
+            Err(_) => return Err(error("READ_FAILED", "Tác vụ đọc GitHub bị gián đoạn.")),
+        };
+        if handles.remove(&index).is_none() {
+            continue;
+        }
+        match result {
+            Ok(Checked::Login(key, ok)) => {
+                cache.insert(key, ok);
+            }
+            Ok(Checked::Labels(names)) => labels = Some(names),
+            Err(err) => {
+                // Dừng cấp việc. Chỉ giữ GET đứng trước lỗi để chọn lỗi đầu theo nguồn.
+                for (_, handle) in handles.split_off(&index) {
+                    handle.abort();
+                }
+                failure = Some(err);
+            }
+        }
+        if handles.is_empty() {
+            if let Some(err) = failure {
+                return Err(err);
+            }
+        }
+    }
+    // Phát lỗi theo thứ tự task và trường trong nguồn, độc lập với lịch GET.
     for (task, r) in eligible.clone() {
         for login in &r.assignees {
-            let key = login.to_ascii_lowercase();
-            let allowed = match cache.get(&key) {
-                Some(&allowed) => allowed,
-                None => {
-                    let allowed = client.can_assign(repo, login).await.map_err(|mut err| {
-                        err.message = format!(
-                            "{}: kiểm tra assignee {login:?} thất bại. {}",
-                            task.id, err.message
-                        );
-                        err
-                    })?;
-                    cache.insert(key, allowed);
-                    allowed
-                }
-            };
+            let allowed = cache[&login.to_ascii_lowercase()];
             if !allowed {
                 diagnostics.push(block(
                     error(
@@ -105,8 +162,7 @@ async fn check(
             }
         }
     }
-    if eligible.clone().any(|(task, _)| !task.labels.is_empty()) {
-        let names = client.label_names(repo).await?;
+    if let Some(names) = labels {
         for (task, _) in eligible {
             for label in &task.labels {
                 if !names.contains(&fold(label)) {

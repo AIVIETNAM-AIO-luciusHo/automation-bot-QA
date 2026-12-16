@@ -381,10 +381,13 @@ async fn offline_concurrent_apply_only_one_writer() {
     let file = dir.file();
     let p = plan(2, false);
     let calls = AtomicUsize::new(0);
+    let in_flight = AtomicUsize::new(0);
     let apply = || {
         run_tasks(&p, &file, |item| async {
+            assert_eq!(in_flight.fetch_add(1, Ordering::SeqCst), 0);
             tokio::task::yield_now().await;
             let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+            in_flight.fetch_sub(1, Ordering::SeqCst);
             verify(REPO, item, &created(n))
         })
     };
@@ -458,4 +461,18 @@ async fn wire_markers_prevent_all_posts() {
             run_scenario(201, appear, Mode::Normal, source, Some(&body)).await;
         }
     }
+}
+
+#[tokio::test]
+async fn offline_cancel_preflight_before_audit() {
+    let dir = Fixture::new();
+    let file = dir.file();
+    let p = plan(2, false);
+    let c = crate::r7::client(1, 0, 1000);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), execute(&c, &p, &file))
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
 }
