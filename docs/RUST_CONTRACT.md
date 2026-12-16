@@ -219,3 +219,49 @@ Tester độc lập (SHA `7316987`) FAIL một ca cực hiếm; Owner chọn mer
 
 ## Giới hạn đã biết của phát hiện marker khi apply (R6, chung Python và Rust)
 Marker bot có khoảng trắng/tab thừa BÊN TRONG (ví dụ hai dấu cách trước `task_id=`) không được cả Python lẫn Rust nhận ra, nên một issue có marker bị sửa tay như vậy sẽ không chặn việc tạo task cùng khóa. Bot không tự sinh marker dạng này; nguy cơ chỉ khi người dùng sửa tay marker. Hành vi MONG MUỐN (chưa làm): chuẩn hóa mọi dạng khoảng trắng trong marker trước khi phân tích. Tester độc lập (SHA `6a7eb33`): 0 ca Python chặn mà Rust cho tạo trên 122 ca; Rust chặt hơn Python ở 27 ca (casefold toàn bộ body, NFC/NFD, source khác repo).
+
+## Benchmark R7
+
+`plan-v1` gắn với một repo. `issues validate` và `issues plan` nhận
+`--concurrency` từ 1 đến 32, mặc định 8. Sau khi kiểm tra repo và quyền,
+client kiểm tra từng login duy nhất (không phân biệt hoa thường) và danh
+sách nhãn. Diagnostics theo thứ tự nguồn, assignee trước nhãn. Khi gặp lỗi
+nghiêm trọng, bộ chạy ngừng cấp việc, hủy các GET đứng sau lỗi và đợi các
+GET đứng trước để chọn lỗi đầu tiên theo nguồn. Plan chỉ đọc issues khi
+không có lỗi toàn cục. Apply vẫn đọc và ghi tuần tự.
+
+Mỗi client dùng chung ngân sách 2.048 GET, kể cả phân trang và thử lại.
+Với 429 hoặc 403 do giới hạn, mọi GET mới cùng chờ đến hạn muộn nhất.
+Giữ chính sách thử lại tối đa hai lần nếu thời gian chờ từ 0 đến 2 giây,
+tối thiểu lần lượt 100 và 200 ms. Nếu không xác định được hạn, hạn dài
+hơn hoặc đã hết lượt thử, client chặn các GET từ vị trí lỗi trở đi và
+các lượt đọc mới. Chỉ các GET đứng trước lỗi trong cùng đợt được tiếp tục
+để chọn diagnostic đầu tiên theo nguồn.
+
+Đo trên Linux x86_64, Intel Core i5-12450HX, rustc 1.100.1
+(20ddd0171), profile test, CPython 3.13.18. Chạy từ thư mục gốc.
+
+```sh
+(cd rust && cargo test -p github-bot-github benchmark_r7 -- --ignored --nocapture)
+uv run python tools/bench_python.py --reads
+```
+
+Mỗi ô là một lần đo bằng ms từ lúc bắt đầu validate GitHub đến khi đọc
+xong issues. Máy chủ giả trong tiến trình chờ 20 ms mỗi GET. Sandbox
+chặn socket loopback. Python dùng HTTPX MockTransport, Rust trả phản hồi
+giả trước lớp HTTP. Không tính parse, resolve, tạo client, dựng plan hay
+ghi file. Mỗi ca có số GET bằng số login cộng 3 (repo, nhãn, issues).
+Với 10 task và 20 login, mỗi task có hai người. Số đo có thể dao động
+theo tải máy và chỉ phản ánh bước đọc giả lập.
+
+| Task | Login | Python tuần tự | Rust 1 | Rust 8 | Rust 32 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 1 | 83.4 | 85.7 | 64.2 | 107.8 |
+| 10 | 5 | 164.5 | 170.5 | 64.3 | 64.3 |
+| 10 | 20 | 478.2 | 492.4 | 106.4 | 81.8 |
+| 100 | 1 | 83.2 | 85.9 | 64.5 | 64.3 |
+| 100 | 5 | 163.8 | 171.8 | 64.3 | 64.7 |
+| 100 | 20 | 473.0 | 491.3 | 107.3 | 64.5 |
+| 1000 | 1 | 85.5 | 86.6 | 65.5 | 69.4 |
+| 1000 | 5 | 166.4 | 175.8 | 70.5 | 65.2 |
+| 1000 | 20 | 472.3 | 497.6 | 112.0 | 71.6 |

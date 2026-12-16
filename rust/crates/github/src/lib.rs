@@ -16,6 +16,8 @@ pub use executor::apply_plan;
 mod validator;
 pub use validator::validate_against_github;
 #[cfg(test)]
+mod r7;
+#[cfg(test)]
 mod tests;
 
 const MAX_BODY: usize = 2_000_000;
@@ -44,14 +46,74 @@ fn network(_: reqwest::Error) -> GitHubError {
     error("NETWORK", "Lỗi kết nối hoặc hết thời gian chờ GitHub.")
 }
 
+#[derive(Clone)]
 struct Secret(HeaderValue);
 impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("[REDACTED]")
     }
 }
+use std::sync::Arc;
+use tokio::{
+    sync::{Mutex, Semaphore},
+    time::Instant,
+};
+
 #[derive(Debug)]
+struct ReadState {
+    remaining: usize,
+    until: Instant,
+    stopped_at: Option<usize>,
+}
+
+#[derive(Debug)]
+struct Reads {
+    slots: Semaphore,
+    limit: usize,
+    state: Mutex<ReadState>,
+}
+impl Reads {
+    fn new(limit: usize) -> Self {
+        Self {
+            slots: Semaphore::new(limit),
+            limit,
+            state: Mutex::new(ReadState {
+                remaining: 2048,
+                until: Instant::now(),
+                stopped_at: None,
+            }),
+        }
+    }
+    async fn enter(&self, index: usize) -> Result<tokio::sync::SemaphorePermit<'_>> {
+        let permit = self
+            .slots
+            .acquire()
+            .await
+            .map_err(|_| error("RATE_LIMITED", "Đã dừng đọc GitHub."))?;
+        loop {
+            let mut state = self.state.lock().await;
+            if state.stopped_at.is_some_and(|cutoff| index >= cutoff) {
+                return Err(error("RATE_LIMITED", "Đã dừng đọc GitHub."));
+            }
+            let until = state.until;
+            if until <= Instant::now() {
+                state.remaining = state
+                    .remaining
+                    .checked_sub(1)
+                    .ok_or_else(|| error("REQUEST_LIMIT", "Vượt giới hạn 2048 GET."))?;
+                return Ok(permit);
+            }
+            drop(state);
+            tokio::time::sleep_until(until).await;
+        }
+    }
+}
+#[derive(Clone, Debug)]
 pub struct GitHubClient {
+    reads: Arc<Reads>,
+    source_index: usize,
+    #[cfg(test)]
+    fake: Option<Arc<r7::Server>>,
     http: reqwest::Client,
     authorization: Secret,
     #[cfg(test)]
@@ -155,44 +217,74 @@ impl GitHubClient {
             .map_err(network)?;
         Ok(Self {
             http,
+            reads: Arc::new(Reads::new(8)),
+            source_index: usize::MAX,
+            #[cfg(test)]
+            fake: None,
             authorization: Secret(value),
             #[cfg(test)]
             base: "https://api.github.com".into(),
         })
     }
 
-    async fn get(&self, path: &str) -> Result<Response> {
+    pub fn with_concurrency(mut self, limit: u8) -> Result<Self> {
+        if !(1..=32).contains(&limit) {
+            return Err(error("INVALID_INPUT", "Số GET đồng thời phải từ 1 đến 32."));
+        }
+        self.reads = Arc::new(Reads::new(limit.into()));
+        Ok(self)
+    }
+
+    async fn request(&self, path: &str) -> Result<Response> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            return Ok(fake.request(path).await);
+        }
         #[cfg(not(test))]
         let base = "https://api.github.com";
         #[cfg(test)]
         let base = &self.base;
+        let mut response = self
+            .http
+            .get(format!("{base}{path}"))
+            .header(AUTHORIZATION, self.authorization.0.clone())
+            .header("Accept", "application/vnd.github+json")
+            .header("Accept-Encoding", "identity")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+            .await
+            .map_err(network)?;
+        let status = response.status().as_u16();
+        if (300..400).contains(&status) {
+            return Err(error(
+                "REDIRECT",
+                "GitHub chuyển hướng, repo có thể đã đổi tên hoặc chuyển chủ.",
+            ));
+        }
+        let headers = std::mem::take(response.headers_mut());
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(network)? {
+            if chunk.len() > MAX_BODY - body.len() {
+                return Err(bad("Phản hồi vượt 2.000.000 byte."));
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Response {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    async fn get(&self, path: &str) -> Result<Response> {
         let mut retries = 0;
         loop {
-            let mut response = self
-                .http
-                .get(format!("{base}{path}"))
-                .header(AUTHORIZATION, self.authorization.0.clone())
-                .header("Accept", "application/vnd.github+json")
-                .header("Accept-Encoding", "identity")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .send()
-                .await
-                .map_err(network)?;
-            let status = response.status().as_u16();
-            if (300..400).contains(&status) {
-                return Err(error(
-                    "REDIRECT",
-                    "GitHub chuyển hướng, repo có thể đã đổi tên hoặc chuyển chủ.",
-                ));
-            }
-            let headers = std::mem::take(response.headers_mut());
-            let mut body = Vec::new();
-            while let Some(chunk) = response.chunk().await.map_err(network)? {
-                if chunk.len() > MAX_BODY - body.len() {
-                    return Err(bad("Phản hồi vượt 2.000.000 byte."));
-                }
-                body.extend_from_slice(&chunk);
-            }
+            let _permit = self.reads.enter(self.source_index).await?;
+            let Response {
+                status,
+                headers,
+                body,
+            } = self.request(path).await?;
             match status {
                 200 | 204 | 404 => {
                     return Ok(Response {
@@ -218,13 +310,17 @@ impl GitHubClient {
                 {
                     let retry_after = wait(&headers);
                     if let Some(delay @ 0..=2) = retry_after.filter(|_| retries < 2) {
-                        tokio::time::sleep(Duration::from_millis(
-                            (delay * 1000).max(100 << retries),
-                        ))
-                        .await;
+                        let until = Instant::now()
+                            + Duration::from_millis((delay * 1000).max(100 << retries));
+                        let mut state = self.reads.state.lock().await;
+                        state.until = state.until.max(until);
                         retries += 1;
                         continue;
                     }
+                    // Vẫn cho phép các GET đứng trước hoàn tất để chọn lỗi theo nguồn.
+                    let mut state = self.reads.state.lock().await;
+                    let cutoff = state.stopped_at.get_or_insert(self.source_index);
+                    *cutoff = (*cutoff).min(self.source_index);
                     let message = match retry_after {
                         Some(s) => format!("Bị giới hạn tốc độ, chờ {s} giây trước khi thử lại."),
                         None => "Bị giới hạn tốc độ, chưa rõ thời gian chờ.".into(),

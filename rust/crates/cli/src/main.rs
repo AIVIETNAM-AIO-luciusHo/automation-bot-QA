@@ -28,6 +28,9 @@ enum IssuesCommand {
     Plan {
         #[arg(long)]
         input: PathBuf,
+        /// Số GET đồng thời (1–32).
+        #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u8).range(1..=32))]
+        concurrency: u8,
         #[arg(long)]
         members: PathBuf,
         #[arg(long)]
@@ -50,6 +53,9 @@ enum IssuesCommand {
     Validate {
         #[arg(long)]
         input: PathBuf,
+        /// Số GET đồng thời (1–32).
+        #[arg(long, default_value_t = 8, value_parser = clap::value_parser!(u8).range(1..=32))]
+        concurrency: u8,
         #[arg(long)]
         members: Option<PathBuf>,
         #[arg(long)]
@@ -122,7 +128,7 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<bool, String> {
     let Command::Issues { command } = Cli::parse().command;
-    let (input, members, repo, check_github, output) = match command {
+    let (input, members, repo, check_github, output, concurrency) = match command {
         IssuesCommand::Apply {
             plan,
             repo,
@@ -131,16 +137,25 @@ async fn run() -> Result<bool, String> {
         } => return github_bot_github::apply_plan(&plan, &approve_hash, write, &repo).await,
         IssuesCommand::Validate {
             input,
+            concurrency,
             members,
             repo,
             check_github,
-        } => (input, members, repo, check_github, None),
+        } => (input, members, repo, check_github, None, concurrency),
         IssuesCommand::Plan {
             input,
+            concurrency,
             members,
             repo,
             output_dir,
-        } => (input, Some(members), Some(repo), true, Some(output_dir)),
+        } => (
+            input,
+            Some(members),
+            Some(repo),
+            true,
+            Some(output_dir),
+            concurrency,
+        ),
     };
     let repo = repo.unwrap_or_default();
     if check_github && (repo.is_empty() || members.is_none()) {
@@ -183,7 +198,9 @@ async fn run() -> Result<bool, String> {
         return Ok(false);
     }
     if check_github {
-        let client = GitHubClient::from_env().map_err(|e| format!("[{}] {}", e.code, e.message))?;
+        let client = GitHubClient::from_env()
+            .and_then(|c| c.with_concurrency(concurrency))
+            .map_err(|e| format!("[{}] {}", e.code, e.message))?;
         let mut diagnostics = validate_against_github(&client, &repo, &tasks, &resolved).await;
         blocks += report(&diagnostics, "BLOCK");
         if let Some(dir) = output {
