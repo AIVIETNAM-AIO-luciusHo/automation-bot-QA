@@ -14,6 +14,8 @@ const REPO: &str = "owner/repo";
 pub(super) struct Server {
     delay: u64,
     status: u16,
+    mixed_delay: Option<u64>,
+    attempts: AtomicUsize,
     starts: Log<Vec<Instant>>,
     active: AtomicUsize,
     peak: AtomicUsize,
@@ -40,6 +42,21 @@ impl Server {
                 200,
                 r#"{"full_name":"owner/repo","archived":false,"has_issues":true,"permissions":{"push":true}}"#,
             )
+        } else if self.mixed_delay.is_some() && path.ends_with("/dev-0") {
+            if self.attempts.fetch_add(1, SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                headers.insert("retry-after", HeaderValue::from_static("0"));
+                (429, "")
+            } else {
+                (401, "")
+            }
+        } else if let Some(ms) = self.mixed_delay.filter(|_| path.ends_with("/dev-1")) {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+            headers.insert(
+                "retry-after",
+                HeaderValue::from_static("18446744073709551615"),
+            );
+            (429, "")
         } else if self.status == 500 && path.ends_with("/dev-0") {
             tokio::time::sleep(Duration::from_millis(10)).await;
             (401, "")
@@ -189,7 +206,7 @@ async fn benchmark_r7() {
 #[tokio::test]
 async fn budget_counts_retries_and_is_shared() {
     let c = client(8, 429, 1);
-    c.reads.state.lock().await.0 = 2;
+    c.reads.state.lock().await.remaining = 2;
     c.get_repo(REPO).await.unwrap();
     let err = c.clone().can_assign(REPO, "dev").await.unwrap_err();
     assert_eq!(err.code, "REQUEST_LIMIT");
@@ -205,5 +222,22 @@ async fn first_fatal_by_source_even_if_slower() {
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].code, "AUTH_FAILED");
         assert!(c.fake.unwrap().starts.lock().unwrap().len() <= 1 + usize::from(limit));
+    }
+}
+
+#[tokio::test]
+async fn mixed_retry_order() {
+    let (tasks, resolved) = data(2, 2);
+    let mut baseline = None;
+    for limit in [1, 8, 32] {
+        for delay in [1, 150] {
+            let mut c = client(limit, 0, 1);
+            Arc::get_mut(c.fake.as_mut().unwrap()).unwrap().mixed_delay = Some(delay);
+            let d = validate_against_github(&c, REPO, &tasks, &resolved).await;
+            assert_eq!(d.len(), 1);
+            assert_eq!(d[0].code, "AUTH_FAILED");
+            let actual = serde_json::to_value(d).unwrap();
+            assert_eq!(&actual, baseline.get_or_insert(actual.clone()));
+        }
     }
 }

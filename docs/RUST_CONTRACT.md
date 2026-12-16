@@ -234,10 +234,12 @@ Mỗi client dùng chung ngân sách 2.048 GET, kể cả phân trang và thử 
 Với 429 hoặc 403 do giới hạn, mọi GET mới cùng chờ đến hạn muộn nhất.
 Giữ chính sách thử lại tối đa hai lần nếu thời gian chờ từ 0 đến 2 giây,
 tối thiểu lần lượt 100 và 200 ms. Nếu không xác định được hạn, hạn dài
-hơn hoặc đã hết lượt thử, client dừng đọc và báo RATE_LIMITED.
+hơn hoặc đã hết lượt thử, client chặn các GET từ vị trí lỗi trở đi và
+các lượt đọc mới. Chỉ các GET đứng trước lỗi trong cùng đợt được tiếp tục
+để chọn diagnostic đầu tiên theo nguồn.
 
 Đo trên Linux x86_64, Intel Core i5-12450HX, rustc 1.100.1
-(20ddd0171 2026-11-25), profile test, CPython 3.13.18. Chạy từ thư mục gốc.
+(20ddd0171), profile test, CPython 3.13.18. Chạy từ thư mục gốc.
 
 ```sh
 (cd rust && cargo test -p github-bot-github benchmark_r7 -- --ignored --nocapture)
@@ -254,12 +256,12 @@ theo tải máy và chỉ phản ánh bước đọc giả lập.
 
 | Task | Login | Python tuần tự | Rust 1 | Rust 8 | Rust 32 |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 1 | 85.2 | 84.7 | 64.2 | 64.5 |
-| 10 | 5 | 168.2 | 172.3 | 64.9 | 64.5 |
-| 10 | 20 | 492.0 | 789.4 | 107.9 | 147.4 |
-| 100 | 1 | 85.0 | 87.0 | 64.6 | 64.8 |
-| 100 | 5 | 174.5 | 169.3 | 65.1 | 64.8 |
-| 100 | 20 | 482.7 | 493.7 | 107.0 | 65.5 |
-| 1000 | 1 | 85.5 | 93.2 | 220.1 | 65.2 |
-| 1000 | 5 | 232.0 | 257.5 | 66.7 | 65.6 |
-| 1000 | 20 | 512.1 | 494.8 | 111.5 | 72.7 |
+| 10 | 1 | 83.4 | 85.7 | 64.2 | 107.8 |
+| 10 | 5 | 164.5 | 170.5 | 64.3 | 64.3 |
+| 10 | 20 | 478.2 | 492.4 | 106.4 | 81.8 |
+| 100 | 1 | 83.2 | 85.9 | 64.5 | 64.3 |
+| 100 | 5 | 163.8 | 171.8 | 64.3 | 64.7 |
+| 100 | 20 | 473.0 | 491.3 | 107.3 | 64.5 |
+| 1000 | 1 | 85.5 | 86.6 | 65.5 | 69.4 |
+| 1000 | 5 | 166.4 | 175.8 | 70.5 | 65.2 |
+| 1000 | 20 | 472.3 | 497.6 | 112.0 | 71.6 |

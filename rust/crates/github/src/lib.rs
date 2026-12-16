@@ -60,20 +60,31 @@ use tokio::{
 };
 
 #[derive(Debug)]
+struct ReadState {
+    remaining: usize,
+    until: Instant,
+    stopped_at: Option<usize>,
+}
+
+#[derive(Debug)]
 struct Reads {
     slots: Semaphore,
     limit: usize,
-    state: Mutex<(usize, Instant)>,
+    state: Mutex<ReadState>,
 }
 impl Reads {
     fn new(limit: usize) -> Self {
         Self {
             slots: Semaphore::new(limit),
             limit,
-            state: Mutex::new((2048, Instant::now())),
+            state: Mutex::new(ReadState {
+                remaining: 2048,
+                until: Instant::now(),
+                stopped_at: None,
+            }),
         }
     }
-    async fn enter(&self) -> Result<tokio::sync::SemaphorePermit<'_>> {
+    async fn enter(&self, index: usize) -> Result<tokio::sync::SemaphorePermit<'_>> {
         let permit = self
             .slots
             .acquire()
@@ -81,13 +92,13 @@ impl Reads {
             .map_err(|_| error("RATE_LIMITED", "Đã dừng đọc GitHub."))?;
         loop {
             let mut state = self.state.lock().await;
-            if self.slots.is_closed() {
+            if state.stopped_at.is_some_and(|cutoff| index >= cutoff) {
                 return Err(error("RATE_LIMITED", "Đã dừng đọc GitHub."));
             }
-            let until = state.1;
+            let until = state.until;
             if until <= Instant::now() {
-                state.0 = state
-                    .0
+                state.remaining = state
+                    .remaining
                     .checked_sub(1)
                     .ok_or_else(|| error("REQUEST_LIMIT", "Vượt giới hạn 2048 GET."))?;
                 return Ok(permit);
@@ -100,6 +111,7 @@ impl Reads {
 #[derive(Clone, Debug)]
 pub struct GitHubClient {
     reads: Arc<Reads>,
+    source_index: usize,
     #[cfg(test)]
     fake: Option<Arc<r7::Server>>,
     http: reqwest::Client,
@@ -206,6 +218,7 @@ impl GitHubClient {
         Ok(Self {
             http,
             reads: Arc::new(Reads::new(8)),
+            source_index: usize::MAX,
             #[cfg(test)]
             fake: None,
             authorization: Secret(value),
@@ -266,7 +279,7 @@ impl GitHubClient {
     async fn get(&self, path: &str) -> Result<Response> {
         let mut retries = 0;
         loop {
-            let _permit = self.reads.enter().await?;
+            let _permit = self.reads.enter(self.source_index).await?;
             let Response {
                 status,
                 headers,
@@ -300,11 +313,14 @@ impl GitHubClient {
                         let until = Instant::now()
                             + Duration::from_millis((delay * 1000).max(100 << retries));
                         let mut state = self.reads.state.lock().await;
-                        state.1 = state.1.max(until);
+                        state.until = state.until.max(until);
                         retries += 1;
                         continue;
                     }
-                    self.reads.slots.close();
+                    // Vẫn cho phép các GET đứng trước hoàn tất để chọn lỗi theo nguồn.
+                    let mut state = self.reads.state.lock().await;
+                    let cutoff = state.stopped_at.get_or_insert(self.source_index);
+                    *cutoff = (*cutoff).min(self.source_index);
                     let message = match retry_after {
                         Some(s) => format!("Bị giới hạn tốc độ, chờ {s} giây trước khi thử lại."),
                         None => "Bị giới hạn tốc độ, chưa rõ thời gian chờ.".into(),

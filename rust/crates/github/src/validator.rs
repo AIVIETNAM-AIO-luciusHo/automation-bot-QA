@@ -100,7 +100,8 @@ async fn check(
             let Some((index, job)) = jobs.next() else {
                 break;
             };
-            let client = client.clone();
+            let mut client = client.clone();
+            client.source_index = index;
             let repo = repo.to_owned();
             let handle = running.spawn(async move {
                 let result = match job {
