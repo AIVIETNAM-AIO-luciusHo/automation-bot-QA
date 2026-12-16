@@ -21,3 +21,7 @@ uv run github-bot --help
 ```
 
 Đặc tả đầy đủ: `docs/PLAN_GitHub_Automation_Bot_Claude.md`.
+
+## Bản Rust (thử nghiệm)
+
+Xem [hướng dẫn build và sử dụng CLI Rust](docs/RUST_USAGE.md). Python vẫn là bản mặc định.
