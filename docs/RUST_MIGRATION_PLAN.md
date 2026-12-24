@@ -14,7 +14,7 @@ Mặc định dry-run, `write_enabled=false`; ghi cần `--write` và `--approve
 
 ## 2. Công nghệ đề xuất (cần xác nhận phiên bản khi bắt đầu)
 Cargo workspace; `clap` (CLI), `serde` + `serde_json` + `serde_yaml` hoặc thay thế còn được bảo trì (YAML an toàn, chặn khóa trùng và lồng sâu), `reqwest` (rustls, **tắt redirect**), `tokio`, `sha2`, `thiserror`, `tracing`; test: `cargo test`, `wiremock` hoặc tương đương cho GitHub giả, `insta` cho snapshot; CI: `fmt`, `clippy -D warnings`, `cargo test`, `cargo deny`/`audit`. Không đặt tên crate/phiên bản cụ thể cho đến khi Tester kiểm trên crates.io.
-Cấu trúc: crate `github-bot-core` (Task, Diagnostic, marker, planner, hash, thuần logic, không I/O), `github-bot-github` (client GET, executor POST), `github-bot-cli`. Tách thuần logic khỏi I/O để test và để song song hóa sau này.
+Cấu trúc: crate `github-bot-core` (Task, Diagnostic, marker, planner, hash, thuần logic, không I/O), `github-bot-github` (client GET, executor: POST tạo issue và PATCH metadata), `github-bot-cli`. Tách thuần logic khỏi I/O để test và để song song hóa sau này.
 
 ## 3. Giai đoạn (mỗi giai đoạn: một hoặc vài PR, mỗi PR ≤15 file, Codex Coder + Tester độc lập)
 | GĐ | Nội dung | Nghiệm thu |

@@ -287,11 +287,11 @@ async fn wire_partial_failure() {
 
 #[test]
 fn only_executor_can_write() {
-    fn scan(dir: &Path, posts: &mut Vec<PathBuf>) {
+    fn scan(dir: &Path, posts: &mut Vec<PathBuf>, patches: &mut Vec<PathBuf>) {
         for entry in fs::read_dir(dir).unwrap() {
             let file = entry.unwrap().path();
             if file.is_dir() {
-                scan(&file, posts);
+                scan(&file, posts, patches);
                 continue;
             }
             if file.extension().is_none_or(|ext| ext != "rs") {
@@ -303,13 +303,10 @@ fn only_executor_can_write() {
                 .collect::<String>();
             for forbidden in [
                 ".put(",
-                ".patch(",
                 ".delete(",
                 "::PUT",
-                "::PATCH",
                 "::DELETE",
                 "\"PUT\"",
-                "\"PATCH\"",
                 "\"DELETE\"",
             ] {
                 assert!(!code.contains(forbidden), "{file:?} {forbidden}");
@@ -317,13 +314,18 @@ fn only_executor_can_write() {
             for pattern in [".post(", "::POST", "\"POST\""] {
                 posts.extend(code.matches(pattern).map(|_| file.clone()));
             }
+            // PATCH chỉ để cập nhật metadata issue (M4b), cũng chỉ trong executor.
+            for pattern in [".patch(", "::PATCH", "\"PATCH\""] {
+                patches.extend(code.matches(pattern).map(|_| file.clone()));
+            }
         }
     }
-    let mut posts = vec![];
+    let (mut posts, mut patches) = (vec![], vec![]);
     for dir in ["src", "../cli/src", "../core/src"] {
-        scan(Path::new(dir), &mut posts);
+        scan(Path::new(dir), &mut posts, &mut patches);
     }
     assert_eq!(posts, [PathBuf::from("src/executor.rs")]);
+    assert_eq!(patches, [PathBuf::from("src/executor.rs")]);
 }
 
 #[tokio::test]

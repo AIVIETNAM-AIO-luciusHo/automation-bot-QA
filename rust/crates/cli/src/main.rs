@@ -49,6 +49,17 @@ enum IssuesCommand {
         #[arg(long)]
         output_dir: PathBuf,
     },
+    /// Ghi METADATA (title, assignees, labels) theo sync_plan.json đã duyệt bằng hash. Không sửa body.
+    SyncApply {
+        #[arg(long)]
+        plan: PathBuf,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, default_value = "")]
+        approve_hash: String,
+        #[arg(long)]
+        write: bool,
+    },
     /// Tạo issue theo kế hoạch đã duyệt.
     Apply {
         #[arg(long)]
@@ -75,6 +86,8 @@ enum IssuesCommand {
         repo: Option<String>,
     },
 }
+
+const SYNC_FILES: [&str; 3] = ["SYNC_REPORT.md", "sync_report.json", "sync_plan.json"];
 
 fn show(message: &str) -> String {
     let mut shown = String::new();
@@ -147,6 +160,12 @@ async fn run() -> Result<bool, String> {
             approve_hash,
             write,
         } => return github_bot_github::apply_plan(&plan, &approve_hash, write, &repo).await,
+        IssuesCommand::SyncApply {
+            plan,
+            repo,
+            approve_hash,
+            write,
+        } => return github_bot_github::apply_sync(&plan, &approve_hash, write, &repo).await,
         IssuesCommand::Sync {
             input,
             members,
@@ -221,7 +240,7 @@ async fn run() -> Result<bool, String> {
     if sync {
         use github_bot_core::sync::{build_sync_report, SyncStatus};
         let dir = output.expect("sync luôn có output-dir");
-        check_output(&dir, &["SYNC_REPORT.md", "sync_report.json"]).map_err(|_| {
+        check_output(&dir, &SYNC_FILES).map_err(|_| {
             "[OUTPUT_ERROR] Thư mục đầu ra không hợp lệ (ngoài workspace hoặc symlink)."
         })?;
         let client = GitHubClient::from_env().map_err(|e| format!("[{}] {}", e.code, e.message))?;
@@ -232,11 +251,13 @@ async fn run() -> Result<bool, String> {
             .map_err(|e| format!("[{}] {}", e.code, e.message))?;
         let report = build_sync_report(&repo, &source, &tasks, &resolved, &issues)
             .map_err(|e| format!("[SYNC_ERROR] {e}"))?;
+        let plan = report.to_plan();
         write_files(
             &dir,
             &[
-                ("SYNC_REPORT.md", report.render_md()),
-                ("sync_report.json", report.render_json()),
+                (SYNC_FILES[0], report.render_md()),
+                (SYNC_FILES[1], report.render_json()),
+                (SYNC_FILES[2], plan.render_json()),
             ],
         )
         .map_err(|_| "[OUTPUT_ERROR] Không ghi được artifact mới trong workspace.")?;
@@ -249,6 +270,7 @@ async fn run() -> Result<bool, String> {
             report.count(SyncStatus::Missing),
             report.count(SyncStatus::Orphan),
         );
+        println!("sync_sha256: {}", plan.sync_sha256());
         return Ok(report.is_clean() && blocks == 0);
     }
     if check_github {

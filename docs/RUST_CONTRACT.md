@@ -307,3 +307,61 @@ khác biệt là `DRIFT` và chưa có `CONFLICT` kiểu "cùng vùng bị sửa
 người dùng thêm vào cũng hiện là `thừa`. M4b (ghi) cần quyết định cách lưu trạng thái trước khi cập
 nhật. ID của `ORPHAN` được suy từ khóa casefold nên ID viết thường nguyên bản hiển thị bằng chữ hoa.
 Chưa chạy thật trên GitHub; mọi test dùng GitHub giả.
+
+## M4b: `issues sync-apply` ghi METADATA (Rust)
+
+Bất biến ghi, thay cho "chỉ POST": **executor là module duy nhất được ghi GitHub, và chỉ có hai thao tác:
+`POST /repos/{o}/{r}/issues` (tạo issue, `apply`) và `PATCH /repos/{o}/{r}/issues/{n}` với đúng ba
+trường `title`, `assignees`, `labels` (`sync-apply`)**. Không PUT, không DELETE, không PATCH `body`,
+`state` hay trường khác, không comment, không theo redirect, token chỉ từ `GITHUB_TOKEN`. Test tĩnh
+`only_executor_can_write` đếm đúng một `.post(` và một `.patch(`, cả hai trong `executor.rs`.
+
+```sh
+github-bot issues sync --input tasks.md --members members.yaml --repo OWNER/REPO --output-dir out
+github-bot issues sync-apply --plan out/sync_plan.json --repo OWNER/REPO --approve-hash <sync_sha256> --write
+```
+
+`sync` (M4a) ghi thêm `sync_plan.json` (`schema_version: "sync-plan-v1"`) và in `sync_sha256`.
+Hash tính như `plan-v1`: bỏ trường `sync_sha256`, sắp xếp khóa mọi cấp, JSON gọn, SHA-256 hex thường;
+gắn với repo, nguồn và trạng thái "trước" của từng issue. Mỗi mục:
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `status` | Như báo cáo `sync` |
+| `before` | Chỉ với `DRIFT`: title, state, assignees, labels lúc lập plan |
+| `set_title` | Title mong đợi nếu khác |
+| `add_assignees`, `add_labels` | Chỉ phần THIẾU. Phần người dùng thêm KHÔNG bị bỏ |
+| `manual` | Việc cần xử lý tay, bot không ghi: body khác, assignee/nhãn thừa |
+| `reasons` | Lý do `CONFLICT`/`ORPHAN` |
+
+`sync-apply` theo thứ tự (mọi từ chối là exit 2, không gọi mạng ở các bước 1–3):
+1. Thiếu `--write` ⇒ `WRITE_REQUIRED`.
+2. Hash không phải 64 hex thường, tính lại không khớp, hoặc `sync_sha256` trong tệp khác ⇒ từ chối.
+   Repo khác plan, plan là symlink/ngoài workspace, sai cấu trúc hoặc giá trị ⇒ từ chối.
+3. Mục `CONFLICT` hoặc `ORPHAN` ở BẤT KỲ đâu ⇒ `PLAN_BLOCKED`, từ chối cả plan. `UNCHANGED` và
+   `MISSING` không có việc ghi. `DRIFT` chỉ có `manual` (ví dụ chỉ khác body) cũng không ghi.
+4. Không có mục nào cần ghi ⇒ thoát 0 mà không cần token hay mạng.
+5. Đọc lại repo, quyền, assignee và nhãn bằng validator của `apply`: nhãn không tồn tại hoặc assignee
+   không gán được ⇒ từ chối cả plan trước khi ghi (không để GitHub quyết định nhãn lạ; có thể GitHub tự tạo nhãn, chưa kiểm chứng).
+6. Tuần tự từng mục có việc ghi: `GET /issues/{n}` rồi so với `before`. Bằng trạng thái "sau" ⇒
+   `already_applied` (không PATCH). Khác `before` ⇒ `STALE`, dừng. Còn lại PATCH một lần, không
+   retry, với `title` (nếu đổi) và tập assignees/labels = hợp của phần hiện có và phần thiếu (PATCH thay
+   cả tập nên phải gửi hợp để không làm mất phần người dùng thêm). Đọc phản hồi và đối chiếu title,
+   assignees, labels; lệch ⇒ `TITLE_MISMATCH`/`ASSIGNEE_MISMATCH`/`LABEL_MISMATCH`.
+7. Lỗi một mục (HTTP, `STALE`, đối chiếu) dừng các mục sau (`not_attempted`), như `apply`.
+
+Audit `audit-<8 ký tự sync_sha256>.jsonl` cạnh plan, tạo mới độc quyền (đã tồn tại ⇒ `AUDIT_OPEN`, chưa
+ghi gì), mỗi mục một dòng, cùng khóa như `apply`, không chứa token, body hay phản hồi máy chủ.
+
+Idempotent: chạy `sync` lại sau khi áp dụng cho plan mới không còn mục nào có việc ghi. Chạy lại CÙNG
+plan luôn dừng ở `AUDIT_OPEN` (0 PATCH) vì audit của nó đã tồn tại; `already_applied` chỉ gặp khi audit cũ bị
+chuyển đi. Cách dùng đúng là chạy `sync` lại để lấy plan mới. Hai bản sao của một plan đặt ở hai output-dir
+khác nhau có hai audit riêng và có thể chạy song song: người vận hành không được làm vậy (trạng thái
+`before` kiểm lại trước mỗi PATCH giảm nhưng không loại bỏ rủi ro ghi chồng).
+
+Giới hạn đã biết: không bao giờ sửa body (chưa có trạng thái cũ để phân biệt người dùng sửa tay với task đổi),
+không bỏ assignee/nhãn thừa, không đổi state; đua ghi giữa GET và PATCH vẫn còn một khoảng hở (GitHub không có
+cập nhật có điều kiện); plan tối đa 50 mục và mỗi số issue chỉ xuất hiện một lần (trùng ⇒ `INVALID_PLAN`);
+`before.title/assignees/labels` trong `sync_plan.json` là nguyên văn GitHub vì phải khớp lúc so sánh và băm,
+nên có thể chứa ký tự bidi/zero-width hiển thị khi mở tệp bằng trình soạn thảo (mọi dòng `manual`/`reasons` và
+mọi thông báo của CLI đã được thoát); chưa chạy thật trên GitHub.
