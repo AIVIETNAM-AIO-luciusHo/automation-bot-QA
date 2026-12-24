@@ -293,3 +293,60 @@ async fn offline_redaction() {
     assert!(output.contains("[REDACTED]") && !output.contains(TOKEN));
     println!("{output}");
 }
+
+#[tokio::test]
+async fn issue_details_schema_get_only_and_pr_filter() {
+    let issue = |extra: Value| {
+        let mut row = json!({
+            "number": 7, "state": "closed", "html_url": "url", "body": "b", "title": "Tiêu đề",
+            "assignees": [{"login": "dev-one"}], "labels": [{"name": "Backend"}]
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        row
+    };
+    let (server, client) = setup().await;
+    mount(
+        &server,
+        "/issues",
+        Reply::new(200).set_body_json(vec![
+            issue(json!({})),
+            issue(json!({"number": 8, "pull_request": {"url": "pr"}})),
+        ]),
+    )
+    .await;
+    let rows = client.list_issue_details(REPO).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    let first = &rows[0];
+    assert_eq!((first.number, first.state.as_str()), (7, "closed"));
+    assert_eq!(
+        (first.title.as_str(), first.body.as_str()),
+        ("Tiêu đề", "b")
+    );
+    assert_eq!(first.assignees, ["dev-one"]);
+    assert_eq!(first.labels, ["Backend"]);
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests.iter().all(|r| r.method.as_str() == "GET"));
+    assert!(requests[0].url.query().unwrap().contains("state=all"));
+
+    for bad in [
+        json!({"title": null}),
+        json!({"assignees": null}),
+        json!({"assignees": [{"login": 4}]}),
+        json!({"labels": [{"name": false}]}),
+        json!({"labels": "x"}),
+    ] {
+        let (server, client) = setup().await;
+        mount(
+            &server,
+            "/issues",
+            Reply::new(200).set_body_json(vec![issue(bad)]),
+        )
+        .await;
+        assert_eq!(
+            client.list_issue_details(REPO).await.unwrap_err().code,
+            "BAD_RESPONSE"
+        );
+    }
+}

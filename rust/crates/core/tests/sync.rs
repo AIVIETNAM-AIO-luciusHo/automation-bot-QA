@@ -1,0 +1,216 @@
+use github_bot_core::{
+    parse_markdown,
+    planning::{build_plan, marker, IssueSnapshot},
+    resolve_task,
+    sync::{build_sync_report, IssueDetail, SyncReport, SyncStatus},
+    Directory, Resolved, Task,
+};
+
+const REPO: &str = "owner/repo";
+const SOURCE: &str = "tasks.md";
+const MARKDOWN: &str = "## TASK-001: Một\n- Phụ trách: TV01\n- Labels: backend\n\n### Mô tả\nNội dung một.\n\n## TASK-002: Hai\n- Phụ trách: TV02\n";
+
+fn setup(markdown: &str) -> (Vec<Task>, Vec<Resolved>) {
+    let dir = Directory::from_text(
+        "members:\n  TV01: {display_name: An, github: example-dev-1}\n  TV02: {display_name: Bình, github: example-dev-2}",
+    )
+    .unwrap();
+    let (tasks, diags) = parse_markdown(markdown, SOURCE);
+    assert!(diags.is_empty(), "{diags:?}");
+    let resolved = tasks.iter().map(|t| resolve_task(t, &dir, false)).collect();
+    (tasks, resolved)
+}
+
+/// Issue đúng như bot đã tạo cho từng task (lấy từ plan với repo trống).
+fn created(tasks: &[Task], resolved: &[Resolved]) -> Vec<IssueDetail> {
+    let plan = build_plan(
+        REPO,
+        SOURCE,
+        tasks,
+        resolved,
+        &[],
+        Some(IssueSnapshot {
+            repo: REPO,
+            issues: &[],
+        }),
+        50,
+    )
+    .unwrap();
+    plan.items()
+        .iter()
+        .enumerate()
+        .map(|(n, item)| IssueDetail {
+            number: n as u64 + 1,
+            state: "open".into(),
+            title: item.title.clone(),
+            body: item.body.clone(),
+            assignees: item.assignees.clone(),
+            labels: item.labels.clone(),
+        })
+        .collect()
+}
+
+fn report(issues: &[IssueDetail]) -> SyncReport {
+    let (tasks, resolved) = setup(MARKDOWN);
+    build_sync_report(REPO, SOURCE, &tasks, &resolved, issues).unwrap()
+}
+
+fn status(r: &SyncReport) -> Vec<SyncStatus> {
+    r.items().iter().map(|i| i.status).collect()
+}
+
+#[test]
+fn unchanged_when_issues_match_and_crlf_is_ignored() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let mut issues = created(&tasks, &resolved);
+    issues[0].body = issues[0].body.replace('\n', "\r\n");
+    issues[1].labels.clear();
+    let r = report(&issues);
+    assert_eq!(status(&r), [SyncStatus::Unchanged; 2]);
+    assert!(r.is_clean());
+    assert!(r.render_md().contains("Read-only"));
+    assert!(r.render_json().contains("\"schema_version\": \"sync-v1\""));
+}
+
+#[test]
+fn drift_lists_every_difference_and_keeps_human_content() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let mut issues = created(&tasks, &resolved);
+    issues[0].title = "Tiêu đề đã sửa".into();
+    issues[0].assignees = vec!["someone-else".into()];
+    issues[0].labels = vec!["BACKEND".into(), "triage".into()];
+    issues[0].body = issues[0]
+        .body
+        .replace("Nội dung một.", "Nội dung đã sửa tay.");
+    issues[0].body = format!(
+        "Ghi chú của người dùng\n\n{}",
+        issues[0].body.replace(
+            "## Nguồn công việc",
+            "## Ghi chú riêng\nGiữ lại.\n\n## Nguồn công việc"
+        )
+    );
+    issues[0].state = "closed".into();
+    let r = report(&issues);
+    let item = &r.items()[0];
+    assert_eq!(item.status, SyncStatus::Drift);
+    assert_eq!(item.issue_number, Some(1));
+    let d = item.differences.join("|");
+    assert!(d.contains("title"), "{d}");
+    assert!(
+        d.contains("assignees: thiếu [\"example-dev-1\"] thừa [\"someone-else\"]"),
+        "{d}"
+    );
+    assert!(d.contains("labels: thiếu [] thừa [\"triage\"]"), "{d}");
+    assert!(d.contains("body: vùng 'Mô tả' khác"), "{d}");
+    assert!(
+        !d.contains("Ghi chú riêng"),
+        "vùng của người dùng không phải khác biệt: {d}"
+    );
+    let notes = item.notes.join("|");
+    assert!(
+        notes.contains("Vùng ngoài bot") && notes.contains("'Ghi chú riêng'"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("đầu body") && notes.contains("đã đóng"),
+        "{notes}"
+    );
+    assert_eq!(r.items()[1].status, SyncStatus::Unchanged);
+    assert!(!r.is_clean());
+}
+
+#[test]
+fn deleted_body_section_is_drift_not_silent() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let mut issues = created(&tasks, &resolved);
+    issues[1].body = issues[1].body.replace("## Phân công", "## Đổi tên");
+    let r = report(&issues);
+    let item = &r.items()[1];
+    assert_eq!(item.status, SyncStatus::Drift);
+    assert!(item
+        .differences
+        .contains(&"body: thiếu vùng 'Phân công'".to_owned()));
+}
+
+#[test]
+fn missing_task_is_reported_and_not_clean() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let issues = created(&tasks, &resolved);
+    let r = report(&issues[..1]);
+    assert_eq!(status(&r), [SyncStatus::Unchanged, SyncStatus::Missing]);
+    assert!(!r.is_clean());
+}
+
+#[test]
+fn bad_markers_are_conflicts_fail_closed() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let base = created(&tasks, &resolved);
+    // Trùng marker ở hai issue.
+    let mut dup = base.clone();
+    dup.push(IssueDetail {
+        number: 9,
+        ..base[0].clone()
+    });
+    let r = report(&dup);
+    assert_eq!(r.items()[0].status, SyncStatus::Conflict);
+    assert!(r.items()[0].notes[0].starts_with("DUPLICATE_MARKER"));
+    // Marker nằm giữa body, không phải dòng cuối.
+    let mut embedded = base.clone();
+    embedded[0].body = format!("{}\nthêm chữ sau marker\n", base[0].body.trim_end());
+    assert_eq!(report(&embedded).items()[0].status, SyncStatus::Conflict);
+    // Marker của nguồn khác.
+    let mut foreign = base.clone();
+    foreign[0].body = foreign[0]
+        .body
+        .replace(&marker(SOURCE, "TASK-001"), &marker("other.md", "TASK-001"));
+    let r = report(&foreign);
+    assert_eq!(r.items()[0].status, SyncStatus::Conflict);
+    assert!(r.items()[0].notes[0].starts_with("FOREIGN_MARKER"));
+}
+
+#[test]
+fn unresolved_task_cannot_be_compared_and_conflicts() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let issues = created(&tasks, &resolved);
+    let (tasks, resolved) = setup("## TASK-001: Một\n- Phụ trách: TV99\n");
+    let r = build_sync_report(REPO, SOURCE, &tasks, &resolved, &issues[..1]).unwrap();
+    assert_eq!(r.items()[0].status, SyncStatus::Conflict);
+    assert!(r.items()[0]
+        .notes
+        .last()
+        .unwrap()
+        .contains("không thể so sánh"));
+}
+
+#[test]
+fn orphans_are_reported_for_this_source_only() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let mut issues = created(&tasks, &resolved);
+    let gone = |number, source: &str, id: &str, state: &str| IssueDetail {
+        number,
+        state: state.into(),
+        title: "Cũ".into(),
+        body: format!("## Mô tả\nx\n\n{}\n", marker(source, id)),
+        assignees: vec![],
+        labels: vec![],
+    };
+    issues.push(gone(10, SOURCE, "task-007", "closed"));
+    issues.push(gone(11, "other.md", "TASK-008", "open"));
+    issues.push(IssueDetail {
+        number: 12,
+        body: "không có marker".into(),
+        ..gone(12, SOURCE, "TASK-009", "open")
+    });
+    let r = report(&issues);
+    let orphans: Vec<_> = r
+        .items()
+        .iter()
+        .filter(|i| i.status == SyncStatus::Orphan)
+        .collect();
+    assert_eq!(orphans.len(), 1);
+    assert_eq!(orphans[0].task_id, "TASK-007");
+    assert_eq!(orphans[0].issue_number, Some(10));
+    assert_eq!(orphans[0].issue_state.as_deref(), Some("closed"));
+    assert!(!r.is_clean());
+    assert!(r.render_md().contains("ORPHAN TASK-007"));
+}

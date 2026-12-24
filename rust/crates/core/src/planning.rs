@@ -138,7 +138,7 @@ fn marker_parts(rest: &str) -> Option<(&str, &str, usize)> {
     ))
 }
 
-fn key(text: &str) -> String {
+pub(crate) fn key(text: &str) -> String {
     text.nfd().default_case_fold().nfc().collect()
 }
 
@@ -158,13 +158,13 @@ fn decoded_source(source: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-enum MarkerKind {
+pub(crate) enum MarkerKind {
     Final,
     Embedded,
     Foreign,
 }
 
-fn index_markers(
+pub(crate) fn index_markers(
     issues: &[IssueRef],
     source_file: &str,
 ) -> HashMap<String, Vec<(u64, MarkerKind)>> {

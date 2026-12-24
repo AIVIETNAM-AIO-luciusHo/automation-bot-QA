@@ -1,5 +1,5 @@
 use caseless::Caseless;
-use github_bot_core::{planning::IssueRef, valid_login};
+use github_bot_core::{planning::IssueRef, sync::IssueDetail, valid_login};
 use reqwest::{
     header::{HeaderMap, HeaderValue, AUTHORIZATION, LINK},
     redirect::Policy,
@@ -422,6 +422,49 @@ impl GitHubClient {
         .await?;
         Ok(issues)
     }
+
+    /// Như `list_issues` nhưng kèm title/state/assignees/labels, cho báo cáo đồng bộ chỉ đọc.
+    pub async fn list_issue_details(&self, repo: &str) -> Result<Vec<IssueDetail>> {
+        let mut issues = Vec::new();
+        self.pages(format!("{}/issues?state=all&", repo_path(repo)?), |row| {
+            if let Some(issue) = parse_issue_detail(row)? {
+                issues.push(issue);
+            }
+            Ok(())
+        })
+        .await?;
+        Ok(issues)
+    }
+}
+
+fn parse_issue_detail(row: Value) -> Result<Option<IssueDetail>> {
+    let Some(issue) = parse_issue(row.clone())? else {
+        return Ok(None);
+    };
+    let names = |field: &str, key: &str| -> Result<Vec<String>> {
+        row[field]
+            .as_array()
+            .ok_or_else(|| bad("Issue thiếu danh sách assignees hoặc labels."))?
+            .iter()
+            .map(|x| {
+                x[key]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| bad("Assignee/nhãn phải có tên là chuỗi."))
+            })
+            .collect()
+    };
+    Ok(Some(IssueDetail {
+        number: issue.number,
+        state: row["state"].as_str().unwrap_or_default().to_owned(),
+        title: row["title"]
+            .as_str()
+            .ok_or_else(|| bad("Issue thiếu title."))?
+            .to_owned(),
+        body: issue.body.unwrap_or_default(),
+        assignees: names("assignees", "login")?,
+        labels: names("labels", "name")?,
+    }))
 }
 
 fn parse_label(row: &Value) -> Result<String> {
