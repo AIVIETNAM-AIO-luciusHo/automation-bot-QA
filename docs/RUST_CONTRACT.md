@@ -273,10 +273,12 @@ github-bot issues sync --input tasks.md --members members.yaml --repo OWNER/REPO
 ```
 
 Cần `GITHUB_TOKEN`. Chỉ GET (`/issues?state=all`, phân trang như `plan`); không đóng, xóa, mở lại,
-sửa hay comment, không có cờ ghi. Thiếu token, Markdown có lỗi, danh bạ lỗi hoặc không đọc đủ danh
-sách issue thì dừng trước khi ghi artifact. Ghi hai tệp vào `output-dir` (cùng quy tắc an toàn như
-`plan`: trong workspace, từ chối symlink): `SYNC_REPORT.md` và `sync_report.json`
-(`schema_version: "sync-v1"`, không có hash vì không có bước duyệt).
+sửa hay comment, không có cờ ghi. Ghi hai tệp vào `output-dir` (cùng quy tắc an toàn như `plan`:
+trong workspace, từ chối symlink): `SYNC_REPORT.md` và `sync_report.json`
+(`schema_version: "sync-v1"`, không có hash vì không có bước duyệt). Thư mục đầu ra được kiểm
+(ngoài workspace, symlink, tệp đích là symlink) TRƯỚC khi đọc GitHub và không tạo gì khi kiểm.
+Mọi chuỗi lấy từ GitHub hoặc Markdown (tiêu đề mục, login, nhãn…) được thoát ký tự điều khiển,
+bidi và zero-width thành `\u{XXXX}` trước khi vào `differences`/`notes`.
 
 Khóa tìm issue giống `plan`: marker dòng cuối, cùng nguồn, ID không phân biệt hoa/thường, bỏ PR.
 Giá trị mong đợi lấy từ chính bộ dựng plan (title, body, assignees, labels) với repo trống.
@@ -289,12 +291,16 @@ Giá trị mong đợi lấy từ chính bộ dựng plan (title, body, assignee
 | `MISSING` | Task chưa có issue (dùng `plan` rồi `apply`). Ngoài bốn trạng thái ban đầu vì cần cho task mới |
 | `ORPHAN` | Issue có marker cuối của nguồn này nhưng task không còn trong file. `task_id` là ID viết hoa; giữ nguyên issue |
 
-Body so theo vùng `## Tiêu đề` sau khi chuẩn hóa CRLF và bỏ marker cuối. Vùng không nằm trong body
+Body so theo vùng `## Tiêu đề` sau khi chuẩn hóa CRLF và bỏ marker cuối, theo thứ tự xuất hiện của từng
+tên vùng. Issue có nhiều hơn số lần mong đợi cùng một tên vùng là `DRIFT`
+(`body: mục trùng tên '<tên>' (n lần, mong đợi m)`), không bị bỏ im lặng. Vùng không nằm trong body
 dựng sẵn, và văn bản trước vùng đầu tiên, là nội dung của người dùng: ghi vào `notes`, không phải
 khác biệt. Issue đã đóng vẫn được so sánh và có ghi chú "đã đóng".
 
-Mã thoát: `0` khi mọi task `UNCHANGED` và không có `MISSING`/`ORPHAN`/`CONFLICT`/`DRIFT` (chạy lại
-không phát sinh việc); `1` khi có bất kỳ trạng thái khác; `2` khi lỗi đầu vào, token hay GitHub.
+Mã thoát: `0` khi mọi task `UNCHANGED` (không có `DRIFT`, `CONFLICT`, `MISSING`, `ORPHAN`: chạy lại
+không phát sinh việc); `1` khi có bất kỳ trạng thái khác, hoặc khi Markdown có lỗi (như `plan`: in
+chẩn đoán và không ghi artifact); `2` khi lỗi token, repo, tệp, danh bạ, thư mục đầu ra hoặc GitHub
+(không đọc đủ danh sách issue, phản hồi sai).
 
 Giới hạn đã biết: chưa lưu trạng thái cũ để phân biệt người dùng sửa tay với task đổi, nên mọi
 khác biệt là `DRIFT` và chưa có `CONFLICT` kiểu "cùng vùng bị sửa"; assignee và nhãn của

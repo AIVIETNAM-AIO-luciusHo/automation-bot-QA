@@ -214,3 +214,64 @@ fn orphans_are_reported_for_this_source_only() {
     assert!(!r.is_clean());
     assert!(r.render_md().contains("ORPHAN TASK-007"));
 }
+
+#[test]
+fn hostile_strings_never_reach_the_report_raw() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let mut issues = created(&tasks, &resolved);
+    issues[0].labels = vec!["\u{1b}[31mred\u{202e}rtl".into()];
+    issues[0].assignees = vec!["evil\u{1b}[2J".into()];
+    issues[0].body = issues[0].body.replace(
+        "## Nguồn công việc",
+        "## Evil\u{1b}[2J\u{202e}\u{200b}\nx\n\n## Nguồn công việc",
+    );
+    let r = report(&issues);
+    for text in [r.render_md(), r.render_json()] {
+        let bad: Vec<char> = text
+            .chars()
+            .filter(|c| (*c < ' ' && *c != '\n') || ('\u{7f}'..='\u{9f}').contains(c))
+            .chain(
+                text.chars()
+                    .filter(|c| "\u{202e}\u{200b}\u{2066}".contains(*c)),
+            )
+            .collect();
+        assert!(bad.is_empty(), "{bad:?}");
+    }
+    assert!(r
+        .render_md()
+        .contains("'Evil\\u{001b}[2J\\u{202e}\\u{200b}'"));
+}
+
+#[test]
+fn duplicate_section_title_is_drift_not_hidden() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let mut issues = created(&tasks, &resolved);
+    issues[0].body = issues[0].body.replace(
+        "## Nguồn công việc",
+        "## Mô tả\nNỘI DUNG GIẢ ĐẶT SAU\n\n## Nguồn công việc",
+    );
+    let r = report(&issues);
+    assert_eq!(r.items()[0].status, SyncStatus::Drift);
+    assert!(
+        r.items()[0]
+            .differences
+            .contains(&"body: mục trùng tên 'Mô tả' (2 lần, mong đợi 1)".to_owned()),
+        "{:?}",
+        r.items()[0].differences
+    );
+}
+
+#[test]
+fn duplicate_title_in_the_task_description_compares_positionally() {
+    let (tasks, resolved) = setup(
+        "## TASK-001: Một\n- Phụ trách: TV01\n\n### Mô tả\nđầu\n## Phụ\ngiữa\n## Phụ\ncuối\n",
+    );
+    let issues = created(&tasks, &resolved);
+    let r = build_sync_report(REPO, SOURCE, &tasks, &resolved, &issues).unwrap();
+    assert_eq!(
+        r.items()[0].status,
+        SyncStatus::Unchanged,
+        "{:?}",
+        r.items()[0]
+    );
+}

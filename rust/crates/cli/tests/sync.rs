@@ -45,5 +45,35 @@ fn sync_fails_closed_before_network_and_writes_nothing() {
     run("ok.md", 2, "NO_TOKEN");
     run("bad.md", 1, "DUPLICATE_ID");
     run("../ok.md", 2, "OUTSIDE_WORKSPACE");
+    // Thư mục đầu ra là symlink: bị chặn TRƯỚC khi cần token/GitHub (mã khác NO_TOKEN).
+    #[cfg(unix)]
+    {
+        let elsewhere = std::env::temp_dir().join(format!("m4a-elsewhere-{}", std::process::id()));
+        fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("out")).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_github-bot"))
+            .current_dir(&root)
+            .args([
+                "issues",
+                "sync",
+                "--input",
+                "ok.md",
+                "--members",
+                "members.yaml",
+            ])
+            .args(["--repo", "owner/repo", "--output-dir", "out"])
+            .env("GITHUB_TOKEN", "")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        assert!(
+            text.contains("OUTPUT_ERROR") && !text.contains("NO_TOKEN"),
+            "{text}"
+        );
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+        fs::remove_file(root.join("out")).unwrap();
+        fs::remove_dir(elsewhere).unwrap();
+    }
     fs::remove_dir_all(root).unwrap();
 }

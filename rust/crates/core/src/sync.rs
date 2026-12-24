@@ -101,6 +101,21 @@ impl SyncReport {
     }
 }
 
+/// Thoát ký tự điều khiển, bidi và zero-width để chuỗi từ GitHub/Markdown không vào báo cáo nguyên văn.
+fn clean(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_control()
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            out.push_str(&format!("\\u{{{:04x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn lines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
@@ -167,16 +182,30 @@ fn compare(expected: &PlanItem, issue: &IssueDetail) -> (Vec<String>, Vec<String
     }
     let (_, want) = sections(&expected.body); // body bot luôn mở đầu bằng "## Mô tả"
     let (got_pre, got) = sections(&issue.body);
-    let wanted: HashSet<&str> = want.iter().map(|(t, _)| t.as_str()).collect();
-    for (title, text) in &want {
-        match got.iter().find(|(t, _)| t == title) {
-            Some((_, actual)) if actual == text => {}
-            Some(_) => differences.push(format!("body: vùng '{title}' khác")),
-            None => differences.push(format!("body: thiếu vùng '{title}'")),
+    let mut seen = HashSet::new();
+    for (title, _) in &want {
+        if !seen.insert(title.as_str()) {
+            continue;
+        }
+        let expected_texts: Vec<_> = want.iter().filter(|(t, _)| t == title).collect();
+        let actual_texts: Vec<_> = got.iter().filter(|(t, _)| t == title).collect();
+        for (n, (_, text)) in expected_texts.iter().enumerate() {
+            match actual_texts.get(n) {
+                Some((_, actual)) if actual == text => {}
+                Some(_) => differences.push(format!("body: vùng '{title}' khác")),
+                None => differences.push(format!("body: thiếu vùng '{title}'")),
+            }
+        }
+        if actual_texts.len() > expected_texts.len() {
+            differences.push(format!(
+                "body: mục trùng tên '{title}' ({} lần, mong đợi {})",
+                actual_texts.len(),
+                expected_texts.len()
+            ));
         }
     }
     for (title, _) in &got {
-        if !wanted.contains(title.as_str()) {
+        if !seen.contains(title.as_str()) {
             notes.push(format!(
                 "Vùng ngoài bot (giữ nguyên, không so sánh): '{title}'"
             ));
@@ -302,6 +331,11 @@ pub fn build_sync_report(
             status: SyncStatus::Orphan,
             task_id: k.to_uppercase(),
         });
+    }
+    for item in &mut items {
+        for line in item.differences.iter_mut().chain(&mut item.notes) {
+            *line = clean(line);
+        }
     }
     Ok(SyncReport {
         items,
