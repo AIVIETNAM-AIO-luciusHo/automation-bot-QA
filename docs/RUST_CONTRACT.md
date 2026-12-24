@@ -353,8 +353,15 @@ gắn với repo, nguồn và trạng thái "trước" của từng issue. Mỗi
 Audit `audit-<8 ký tự sync_sha256>.jsonl` cạnh plan, tạo mới độc quyền (đã tồn tại ⇒ `AUDIT_OPEN`, chưa
 ghi gì), mỗi mục một dòng, cùng khóa như `apply`, không chứa token, body hay phản hồi máy chủ.
 
-Idempotent: chạy `sync` lại sau khi áp dụng cho plan không còn mục nào có việc ghi, và áp dụng lại cùng
-plan cho `already_applied`. Giới hạn đã biết: không bao giờ sửa body (chưa có trạng thái cũ để phân biệt
-người dùng sửa tay với task đổi), không bỏ assignee/nhãn thừa, không đổi state; đua ghi giữa GET và PATCH vẫn
-còn một khoảng hở (GitHub không có cập nhật có điều kiện); plan tối đa 50 mục; chưa chạy thật trên GitHub.
+Idempotent: chạy `sync` lại sau khi áp dụng cho plan mới không còn mục nào có việc ghi. Chạy lại CÙNG
+plan luôn dừng ở `AUDIT_OPEN` (0 PATCH) vì audit của nó đã tồn tại; `already_applied` chỉ gặp khi audit cũ bị
+chuyển đi. Cách dùng đúng là chạy `sync` lại để lấy plan mới. Hai bản sao của một plan đặt ở hai output-dir
+khác nhau có hai audit riêng và có thể chạy song song: người vận hành không được làm vậy (trạng thái
+`before` kiểm lại trước mỗi PATCH giảm nhưng không loại bỏ rủi ro ghi chồng).
 
+Giới hạn đã biết: không bao giờ sửa body (chưa có trạng thái cũ để phân biệt người dùng sửa tay với task đổi),
+không bỏ assignee/nhãn thừa, không đổi state; đua ghi giữa GET và PATCH vẫn còn một khoảng hở (GitHub không có
+cập nhật có điều kiện); plan tối đa 50 mục và mỗi số issue chỉ xuất hiện một lần (trùng ⇒ `INVALID_PLAN`);
+`before.title/assignees/labels` trong `sync_plan.json` là nguyên văn GitHub vì phải khớp lúc so sánh và băm,
+nên có thể chứa ký tự bidi/zero-width hiển thị khi mở tệp bằng trình soạn thảo (mọi dòng `manual`/`reasons` và
+mọi thông báo của CLI đã được thoát); chưa chạy thật trên GitHub.

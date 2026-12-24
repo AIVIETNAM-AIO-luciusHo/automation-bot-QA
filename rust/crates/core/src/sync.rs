@@ -603,6 +603,7 @@ impl SyncPlan {
             return Err("[INVALID_PLAN] Sai phiên bản, nguồn hoặc số task.");
         }
         let mut ids = HashSet::new();
+        let mut numbers = HashSet::new();
         for item in &plan.items {
             if matches!(item.status, SyncStatus::Conflict | SyncStatus::Orphan) {
                 return Err("[PLAN_BLOCKED] Plan có CONFLICT hoặc ORPHAN, từ chối toàn bộ.");
@@ -610,8 +611,8 @@ impl SyncPlan {
             if !valid_task_id(&item.task_id) || !ids.insert(item.task_id.to_ascii_uppercase()) {
                 return Err("[INVALID_PLAN] ID task sai hoặc trùng.");
             }
-            if !item.valid() {
-                return Err("[INVALID_PLAN] Mục metadata không hợp lệ.");
+            if !item.valid() || item.issue_number.is_some_and(|n| !numbers.insert(n)) {
+                return Err("[INVALID_PLAN] Mục metadata không hợp lệ hoặc trùng số issue.");
             }
         }
         Ok(plan)
@@ -647,5 +648,55 @@ impl SyncPlanItem {
             }
             SyncStatus::Conflict | SyncStatus::Orphan => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, number: u64) -> SyncPlanItem {
+        SyncPlanItem {
+            add_assignees: vec![],
+            add_labels: vec!["backend".into()],
+            before: Some(MetaState {
+                state: "open".into(),
+                title: "Cũ".into(),
+                ..MetaState::default()
+            }),
+            issue_number: Some(number),
+            manual: vec![],
+            reasons: vec![],
+            set_title: None,
+            status: SyncStatus::Drift,
+            task_id: id.into(),
+        }
+    }
+
+    fn load(numbers: [u64; 2]) -> Result<SyncPlan, &'static str> {
+        let mut plan = SyncPlan {
+            items: vec![item("TASK-1", numbers[0]), item("TASK-2", numbers[1])],
+            repo: "owner/repo".into(),
+            schema_version: "sync-plan-v1".into(),
+            source_file: "tasks.md".into(),
+            sync_sha256: String::new(),
+        };
+        plan.sync_sha256 = plan.digest();
+        let file = std::path::PathBuf::from(format!(
+            "m4b-dup-{}-{}-{}.json",
+            std::process::id(),
+            numbers[0],
+            numbers[1]
+        ));
+        std::fs::write(&file, plan.render_json()).unwrap();
+        let result = SyncPlan::load_approved(&file, &plan.sync_sha256, "owner/repo");
+        std::fs::remove_file(file).unwrap();
+        result
+    }
+
+    #[test]
+    fn duplicate_issue_numbers_are_rejected_even_with_a_valid_hash() {
+        assert!(load([1, 2]).is_ok());
+        assert!(load([7, 7]).unwrap_err().contains("INVALID_PLAN"));
     }
 }
