@@ -2,13 +2,18 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::planning::{
-    build_plan, index_markers, key, IssueRef, IssueSnapshot, MarkerKind, PlanError, PlanItem,
+    build_plan, index_markers, key, unsafe_char, valid_task_id, IssueRef, IssueSnapshot,
+    MarkerKind, PlanError, PlanItem,
 };
-use crate::{Resolved, Task};
+use crate::{valid_login, Resolved, Task};
+
+/// Giới hạn assignee của một issue trên GitHub.
+const MAX_ASSIGNEES: usize = 10;
 
 /// Issue đọc từ GitHub (không phải PR) với các trường dùng để so sánh.
 #[derive(Debug, Clone)]
@@ -21,7 +26,7 @@ pub struct IssueDetail {
     pub labels: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum SyncStatus {
     Unchanged,
@@ -35,6 +40,8 @@ pub enum SyncStatus {
 
 #[derive(Debug, Serialize)]
 pub struct SyncItem {
+    #[serde(skip)]
+    ops: Option<Ops>,
     pub differences: Vec<String>,
     pub issue_number: Option<u64>,
     pub issue_state: Option<String>,
@@ -144,41 +151,58 @@ fn sections(body: &str) -> (String, Vec<(String, String)>) {
     (preamble.trim().to_owned(), out)
 }
 
-fn set_diff(
+/// (thiếu, thừa) của `actual` so với `expected`, theo khóa `fold`, sắp xếp ổn định.
+fn set_split(
     expected: &[String],
     actual: &[String],
     fold: impl Fn(&str) -> String,
-) -> Option<String> {
+) -> (Vec<String>, Vec<String>) {
     let want: HashMap<String, &String> = expected.iter().map(|x| (fold(x), x)).collect();
     let got: HashMap<String, &String> = actual.iter().map(|x| (fold(x), x)).collect();
-    let missing: BTreeSet<&String> = want
-        .iter()
-        .filter(|(k, _)| !got.contains_key(*k))
-        .map(|(_, v)| *v)
-        .collect();
-    let extra: BTreeSet<&String> = got
-        .iter()
-        .filter(|(k, _)| !want.contains_key(*k))
-        .map(|(_, v)| *v)
-        .collect();
-    let (missing, extra): (Vec<_>, Vec<_>) =
-        (missing.into_iter().collect(), extra.into_iter().collect());
-    (!missing.is_empty() || !extra.is_empty()).then(|| format!("thiếu {missing:?} thừa {extra:?}"))
+    let pick = |from: &HashMap<String, &String>, other: &HashMap<String, &String>| {
+        from.iter()
+            .filter(|(k, _)| !other.contains_key(*k))
+            .map(|(_, v)| (*v).clone())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    (pick(&want, &got), pick(&got, &want))
 }
 
-fn compare(expected: &PlanItem, issue: &IssueDetail) -> (Vec<String>, Vec<String>) {
+fn compare(expected: &PlanItem, issue: &IssueDetail) -> (Vec<String>, Vec<String>, Ops) {
     let mut differences = Vec::new();
     let mut notes = Vec::new();
+    let mut manual = Vec::new();
+    let mut ops = Ops {
+        before: MetaState::from(issue),
+        ..Ops::default()
+    };
     if expected.title.trim() != issue.title.trim() {
         differences.push("title".to_owned());
+        ops.set_title = Some(expected.title.trim().to_owned());
     }
-    if let Some(d) = set_diff(&expected.assignees, &issue.assignees, |s| {
+    let (missing, extra) = set_split(&expected.assignees, &issue.assignees, |s| {
         s.to_ascii_lowercase()
-    }) {
-        differences.push(format!("assignees: {d}"));
+    });
+    if !missing.is_empty() || !extra.is_empty() {
+        differences.push(format!("assignees: thiếu {missing:?} thừa {extra:?}"));
+        if !extra.is_empty() {
+            manual.push(format!(
+                "assignees thừa {extra:?} (người dùng thêm, giữ nguyên)"
+            ));
+        }
+        ops.add_assignees = missing;
     }
-    if let Some(d) = set_diff(&expected.labels, &issue.labels, key) {
-        differences.push(format!("labels: {d}"));
+    let (missing, extra) = set_split(&expected.labels, &issue.labels, key);
+    if !missing.is_empty() || !extra.is_empty() {
+        differences.push(format!("labels: thiếu {missing:?} thừa {extra:?}"));
+        if !extra.is_empty() {
+            manual.push(format!(
+                "labels thừa {extra:?} (người dùng thêm, giữ nguyên)"
+            ));
+        }
+        ops.add_labels = missing;
     }
     let (_, want) = sections(&expected.body); // body bot luôn mở đầu bằng "## Mô tả"
     let (got_pre, got) = sections(&issue.body);
@@ -217,7 +241,15 @@ fn compare(expected: &PlanItem, issue: &IssueDetail) -> (Vec<String>, Vec<String
     if issue.state == "closed" {
         notes.push("Issue đã đóng (bot không mở lại).".to_owned());
     }
-    (differences, notes)
+    // Body chưa có trạng thái cũ để phân biệt sửa tay với task đổi: chỉ báo, cần xử lý tay.
+    manual.extend(
+        differences
+            .iter()
+            .filter(|d| d.starts_with("body:"))
+            .cloned(),
+    );
+    ops.manual = manual;
+    (differences, notes, ops)
 }
 
 /// So task với issue đã đọc. `issues` là toàn bộ issue (mở và đóng), không gồm PR.
@@ -254,6 +286,7 @@ pub fn build_sync_report(
         let k = key(&task.id);
         known.insert(k.clone());
         let mut out = SyncItem {
+            ops: None,
             differences: Vec::new(),
             issue_number: None,
             issue_state: None,
@@ -271,7 +304,7 @@ pub fn build_sync_report(
             Some([(number, MarkerKind::Final)]) => {
                 // `number` luôn có trong `by_number`: refs sinh từ cùng danh sách.
                 let issue = by_number[number];
-                let (differences, notes) = compare(item, issue);
+                let (differences, notes, ops) = compare(item, issue);
                 out.status = if differences.is_empty() {
                     SyncStatus::Unchanged
                 } else {
@@ -281,6 +314,7 @@ pub fn build_sync_report(
                 out.issue_state = Some(issue.state.clone());
                 out.differences = differences;
                 out.notes = notes;
+                out.ops = Some(ops);
             }
             Some([(number, MarkerKind::Foreign)]) => {
                 out.issue_number = Some(*number);
@@ -321,6 +355,7 @@ pub fn build_sync_report(
         let first = *numbers.iter().next().expect("không rỗng");
         let state = by_number[&first].state.clone();
         items.push(SyncItem {
+            ops: None,
             differences: Vec::new(),
             issue_number: Some(first),
             issue_state: Some(state),
@@ -343,4 +378,274 @@ pub fn build_sync_report(
         schema_version: "sync-v1".to_owned(),
         source_file: source_file.to_owned(),
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// M4b: kế hoạch cập nhật METADATA (title, assignees, labels). Không bao giờ sửa body.
+// ---------------------------------------------------------------------------------------------
+
+/// Trạng thái metadata của issue tại thời điểm lập plan (hoặc đọc lại trước khi ghi).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MetaState {
+    pub assignees: Vec<String>,
+    pub labels: Vec<String>,
+    pub state: String,
+    pub title: String,
+}
+
+impl From<&IssueDetail> for MetaState {
+    fn from(issue: &IssueDetail) -> Self {
+        Self {
+            assignees: issue.assignees.clone(),
+            labels: issue.labels.clone(),
+            state: issue.state.clone(),
+            title: issue.title.clone(),
+        }
+    }
+}
+
+impl MetaState {
+    /// Trường đầu tiên khác nhau, so theo cách `sync` so sánh: title bỏ khoảng trắng hai đầu,
+    /// login không phân biệt hoa/thường, nhãn theo casefold Unicode, tập không thứ tự.
+    pub fn differs(&self, other: &Self) -> Option<&'static str> {
+        let set =
+            |v: &[String], f: fn(&str) -> String| v.iter().map(|x| f(x)).collect::<HashSet<_>>();
+        let login: fn(&str) -> String = |s| s.to_ascii_lowercase();
+        if self.title.trim() != other.title.trim() {
+            Some("title")
+        } else if set(&self.assignees, login) != set(&other.assignees, login) {
+            Some("assignees")
+        } else if set(&self.labels, key) != set(&other.labels, key) {
+            Some("labels")
+        } else if self.state != other.state {
+            Some("state")
+        } else {
+            None
+        }
+    }
+
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.differs(other).is_none()
+    }
+}
+
+#[derive(Debug, Default)]
+struct Ops {
+    before: MetaState,
+    set_title: Option<String>,
+    add_assignees: Vec<String>,
+    add_labels: Vec<String>,
+    manual: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncPlanItem {
+    pub add_assignees: Vec<String>,
+    pub add_labels: Vec<String>,
+    pub before: Option<MetaState>,
+    pub issue_number: Option<u64>,
+    /// Việc cần xử lý tay (body khác, assignee/nhãn thừa): bot không ghi.
+    pub manual: Vec<String>,
+    pub reasons: Vec<String>,
+    pub set_title: Option<String>,
+    pub status: SyncStatus,
+    pub task_id: String,
+}
+
+impl SyncPlanItem {
+    pub fn has_writes(&self) -> bool {
+        self.set_title.is_some() || !self.add_assignees.is_empty() || !self.add_labels.is_empty()
+    }
+
+    /// Trạng thái sau khi áp dụng: chỉ THÊM assignee/nhãn thiếu và đổi title; giữ phần người dùng thêm.
+    pub fn after(&self) -> Option<MetaState> {
+        let before = self.before.as_ref()?;
+        let union = |old: &[String], add: &[String], f: fn(&str) -> String| {
+            let mut out = old.to_vec();
+            let have: HashSet<String> = old.iter().map(|x| f(x)).collect();
+            out.extend(add.iter().filter(|x| !have.contains(&f(x))).cloned());
+            out
+        };
+        Some(MetaState {
+            assignees: union(&before.assignees, &self.add_assignees, |s| {
+                s.to_ascii_lowercase()
+            }),
+            labels: union(&before.labels, &self.add_labels, key),
+            state: before.state.clone(),
+            title: self
+                .set_title
+                .clone()
+                .unwrap_or_else(|| before.title.clone()),
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SyncPlan {
+    items: Vec<SyncPlanItem>,
+    repo: String,
+    schema_version: String,
+    source_file: String,
+    sync_sha256: String,
+}
+
+impl SyncReport {
+    /// Plan ghi metadata. Mọi trạng thái đều có mặt để người duyệt thấy; CONFLICT/ORPHAN làm
+    /// `load_approved` từ chối cả plan.
+    pub fn to_plan(&self) -> SyncPlan {
+        let items = self
+            .items
+            .iter()
+            .map(|item| {
+                let blocked = matches!(item.status, SyncStatus::Conflict | SyncStatus::Orphan);
+                let ops = item
+                    .ops
+                    .as_ref()
+                    .filter(|_| item.status == SyncStatus::Drift);
+                SyncPlanItem {
+                    add_assignees: ops.map(|o| o.add_assignees.clone()).unwrap_or_default(),
+                    add_labels: ops.map(|o| o.add_labels.clone()).unwrap_or_default(),
+                    before: ops.map(|o| o.before.clone()),
+                    issue_number: item.issue_number,
+                    manual: ops
+                        .map(|o| o.manual.iter().map(|m| clean(m)).collect())
+                        .unwrap_or_default(),
+                    reasons: if blocked {
+                        item.notes.iter().map(|n| clean(n)).collect()
+                    } else {
+                        Vec::new()
+                    },
+                    set_title: ops.and_then(|o| o.set_title.clone()),
+                    status: item.status,
+                    task_id: item.task_id.clone(),
+                }
+            })
+            .collect();
+        let mut plan = SyncPlan {
+            items,
+            repo: self.repo.clone(),
+            schema_version: "sync-plan-v1".to_owned(),
+            source_file: self.source_file.clone(),
+            sync_sha256: String::new(),
+        };
+        plan.sync_sha256 = plan.digest();
+        plan
+    }
+}
+
+impl SyncPlan {
+    fn sorted_value(&self) -> Value {
+        let mut value = serde_json::to_value(self).expect("plan chỉ chứa dữ liệu JSON");
+        value.sort_all_objects();
+        value
+    }
+
+    /// Cùng cách tính với `plan-v1`: JSON khóa sắp xếp, gọn, bỏ trường hash, SHA-256 hex thường.
+    fn digest(&self) -> String {
+        let mut value = self.sorted_value();
+        value.as_object_mut().unwrap().remove("sync_sha256");
+        format!("{:x}", Sha256::digest(value.to_string()))
+    }
+
+    pub fn repo(&self) -> &str {
+        &self.repo
+    }
+
+    pub fn items(&self) -> &[SyncPlanItem] {
+        &self.items
+    }
+
+    pub fn sync_sha256(&self) -> &str {
+        &self.sync_sha256
+    }
+
+    pub fn render_json(&self) -> String {
+        let mut json =
+            serde_json::to_string_pretty(&self.sorted_value()).expect("plan chỉ chứa dữ liệu JSON");
+        json.push('\n');
+        json
+    }
+
+    /// Đọc plan trong workspace, tính lại hash và từ chối mọi thứ không chắc chắn.
+    pub fn load_approved(
+        path: &std::path::Path,
+        hash: &str,
+        repo: &str,
+    ) -> Result<Self, &'static str> {
+        if hash.len() != 64
+            || !hash
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err("[INVALID_HASH] Cần --approve-hash gồm 64 ký tự hex thường.");
+        }
+        if path.is_symlink() {
+            return Err("[INVALID_PLAN] Từ chối symlink.");
+        }
+        let text = crate::read_workspace_text(std::path::Path::new("."), path, &["json"])
+            .map_err(|_| "[INVALID_PLAN] Không đọc được plan trong workspace.")?;
+        let plan: Self =
+            serde_json::from_str(&text).map_err(|_| "[INVALID_PLAN] Sai cấu trúc plan.")?;
+        if plan.digest() != hash || plan.sync_sha256 != hash {
+            return Err("[HASH_MISMATCH] Hash không khớp, hãy chạy lại sync.");
+        }
+        if !plan.repo.eq_ignore_ascii_case(repo) {
+            return Err("[REPO_MISMATCH] --repo khác repo trong plan.");
+        }
+        if plan.schema_version != "sync-plan-v1"
+            || !(1..=50).contains(&plan.items.len())
+            || plan.source_file.is_empty()
+            || plan.source_file.chars().any(|c| c.is_control())
+        {
+            return Err("[INVALID_PLAN] Sai phiên bản, nguồn hoặc số task.");
+        }
+        let mut ids = HashSet::new();
+        for item in &plan.items {
+            if matches!(item.status, SyncStatus::Conflict | SyncStatus::Orphan) {
+                return Err("[PLAN_BLOCKED] Plan có CONFLICT hoặc ORPHAN, từ chối toàn bộ.");
+            }
+            if !valid_task_id(&item.task_id) || !ids.insert(item.task_id.to_ascii_uppercase()) {
+                return Err("[INVALID_PLAN] ID task sai hoặc trùng.");
+            }
+            if !item.valid() {
+                return Err("[INVALID_PLAN] Mục metadata không hợp lệ.");
+            }
+        }
+        Ok(plan)
+    }
+}
+
+impl SyncPlanItem {
+    fn valid(&self) -> bool {
+        let label_ok = |l: &String| {
+            !l.trim().is_empty() && l.chars().count() <= 50 && !l.chars().any(unsafe_char)
+        };
+        match self.status {
+            SyncStatus::Drift => {
+                let (Some(number), Some(before)) = (self.issue_number, &self.before) else {
+                    return false;
+                };
+                number > 0
+                    && self.set_title.iter().all(|t| {
+                        !t.trim().is_empty()
+                            && t.chars().count() <= 256
+                            && !t.chars().any(unsafe_char)
+                    })
+                    && self.add_assignees.iter().all(|a| valid_login(a))
+                    && self.add_labels.iter().all(label_ok)
+                    && self
+                        .after()
+                        .is_some_and(|a| a.assignees.len() <= MAX_ASSIGNEES)
+                    && !before.title.is_empty()
+                    && matches!(before.state.as_str(), "open" | "closed")
+            }
+            SyncStatus::Unchanged | SyncStatus::Missing => {
+                !self.has_writes() && self.before.is_none()
+            }
+            SyncStatus::Conflict | SyncStatus::Orphan => false,
+        }
+    }
 }

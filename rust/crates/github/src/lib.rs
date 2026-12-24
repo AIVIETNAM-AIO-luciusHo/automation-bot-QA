@@ -12,7 +12,7 @@ use std::{
 };
 
 mod executor;
-pub use executor::apply_plan;
+pub use executor::{apply_plan, apply_sync};
 mod validator;
 pub use validator::validate_against_github;
 #[cfg(test)]
@@ -423,6 +423,19 @@ impl GitHubClient {
         Ok(issues)
     }
 
+    /// GET một issue (title/state/assignees/labels); PR hoặc phản hồi sai là lỗi. Dùng để đọc lại trước khi ghi.
+    pub async fn get_issue_detail(&self, repo: &str, number: u64) -> Result<IssueDetail> {
+        let response = self
+            .get(&format!("{}/issues/{number}", repo_path(repo)?))
+            .await?;
+        if response.status != 200 {
+            return Err(error("NOT_FOUND", "Không đọc được issue."));
+        }
+        let row: Value =
+            serde_json::from_slice(&response.body).map_err(|_| bad("Phản hồi issue sai JSON."))?;
+        parse_issue_detail(row)?.ok_or_else(|| bad("Mục này là pull request."))
+    }
+
     /// Như `list_issues` nhưng kèm title/state/assignees/labels, cho báo cáo đồng bộ chỉ đọc.
     pub async fn list_issue_details(&self, repo: &str) -> Result<Vec<IssueDetail>> {
         let mut issues = Vec::new();
@@ -437,7 +450,7 @@ impl GitHubClient {
     }
 }
 
-fn parse_issue_detail(row: Value) -> Result<Option<IssueDetail>> {
+pub(crate) fn parse_issue_detail(row: Value) -> Result<Option<IssueDetail>> {
     let Some(issue) = parse_issue(row.clone())? else {
         return Ok(None);
     };

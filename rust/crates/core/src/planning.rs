@@ -138,6 +138,19 @@ fn marker_parts(rest: &str) -> Option<(&str, &str, usize)> {
     ))
 }
 
+/// Ký tự điều khiển, bidi hoặc zero-width: không được vào title/nhãn của plan.
+pub(crate) fn unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+}
+
+/// Dạng ID task hợp lệ: chữ cái ASCII, tùy chọn `-`, rồi chữ số thập phân; tối đa 64 byte.
+pub(crate) fn valid_task_id(id: &str) -> bool {
+    let tail = id.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let digits = tail.strip_prefix('-').unwrap_or(tail);
+    id.len() <= 64 && tail != id && !digits.is_empty() && digits.chars().all(is_decimal_digit)
+}
+
 pub(crate) fn key(text: &str) -> String {
     text.nfd().default_case_fold().nfc().collect()
 }
@@ -558,25 +571,12 @@ impl Plan {
             if i.action == Action::Block {
                 return Err("[PLAN_BLOCKED] Plan có BLOCK, từ chối toàn bộ.");
             }
-            let tail = i
-                .task_id
-                .trim_start_matches(|c: char| c.is_ascii_alphabetic());
-            let digits = tail.strip_prefix('-').unwrap_or(tail);
-            if i.task_id.len() > 64
-                || tail == i.task_id
-                || digits.is_empty()
-                || !digits.chars().all(is_decimal_digit)
-                || !ids.insert(i.task_id.to_ascii_uppercase())
-            {
+            if !valid_task_id(&i.task_id) || !ids.insert(i.task_id.to_ascii_uppercase()) {
                 return Err("[INVALID_PLAN] ID task sai hoặc trùng.");
             }
             if i.action == Action::Skip && i.issue_number.is_some_and(|n| n > 0) {
                 continue;
             }
-            let unsafe_char = |c: char| {
-                c.is_control()
-                    || matches!(c,'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
-            };
             if i.action != Action::Create
                 || i.issue_number.is_some()
                 || !i.reasons.is_empty()

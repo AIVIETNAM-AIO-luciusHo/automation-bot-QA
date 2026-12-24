@@ -275,3 +275,47 @@ fn duplicate_title_in_the_task_description_compares_positionally() {
         r.items()[0]
     );
 }
+
+#[test]
+fn sync_plan_has_only_metadata_ops_and_stable_hash() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let mut issues = created(&tasks, &resolved);
+    issues[0].title = "Cũ".into();
+    issues[0].assignees = vec!["human".into()];
+    issues[0].labels = vec!["triage".into()];
+    issues[0].body = issues[0].body.replace("Nội dung một.", "Sửa tay.");
+    issues[1].assignees.clear();
+    let plan = report(&issues).to_plan();
+    assert_eq!(plan.sync_sha256().len(), 64);
+    assert_eq!(plan.sync_sha256(), report(&issues).to_plan().sync_sha256());
+    let first = &plan.items()[0];
+    assert_eq!(first.set_title.as_deref(), Some("Một"));
+    assert_eq!(first.add_assignees, ["example-dev-1"]);
+    assert_eq!(first.add_labels, ["backend"]);
+    // Phần người dùng thêm được giữ trong "sau"; body chỉ vào việc xử lý tay.
+    let after = first.after().unwrap();
+    assert_eq!(after.assignees, ["human", "example-dev-1"]);
+    assert_eq!(after.labels, ["triage", "backend"]);
+    assert_eq!(after.title, "Một");
+    let manual = first.manual.join("|");
+    assert!(manual.contains("body: vùng 'Mô tả' khác") && manual.contains("assignees thừa"));
+    assert!(manual.contains("labels thừa"), "{manual}");
+    assert_eq!(plan.items()[1].add_assignees, ["example-dev-2"]);
+    // Đổi trạng thái issue thì hash đổi (gắn với trạng thái "trước").
+    issues[1].title = "Hai (sửa tay)".into();
+    assert_ne!(plan.sync_sha256(), report(&issues).to_plan().sync_sha256());
+}
+
+#[test]
+fn sync_plan_marks_blocking_statuses_and_hides_ops() {
+    let (tasks, resolved) = setup(MARKDOWN);
+    let mut issues = created(&tasks, &resolved);
+    issues.push(IssueDetail {
+        number: 9,
+        ..issues[0].clone()
+    });
+    let plan = report(&issues).to_plan();
+    assert_eq!(plan.items()[0].status, SyncStatus::Conflict);
+    assert!(plan.items()[0].before.is_none() && !plan.items()[0].has_writes());
+    assert!(plan.items()[0].reasons[0].starts_with("DUPLICATE_MARKER"));
+}

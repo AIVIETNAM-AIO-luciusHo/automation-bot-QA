@@ -77,3 +77,42 @@ fn sync_fails_closed_before_network_and_writes_nothing() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn sync_apply_refuses_before_network() {
+    let root = std::env::temp_dir().join(format!("github-bot-m4b-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("sync_plan.json"), "{}").unwrap();
+    let run = |args: &[&str], needle: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_github-bot"))
+            .current_dir(&root)
+            .args([
+                "issues",
+                "sync-apply",
+                "--plan",
+                "sync_plan.json",
+                "--repo",
+                "owner/repo",
+            ])
+            .args(args)
+            .env("GITHUB_TOKEN", "")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(2), "{text}");
+        assert!(text.contains(needle), "{text}");
+        assert_eq!(
+            fs::read_dir(&root).unwrap().count(),
+            1,
+            "không tạo tệp: {text}"
+        );
+    };
+    run(&[], "WRITE_REQUIRED");
+    run(&["--approve-hash", &"0".repeat(64)], "WRITE_REQUIRED");
+    run(&["--write"], "INVALID_HASH");
+    run(
+        &["--write", "--approve-hash", &"0".repeat(64)],
+        "INVALID_PLAN",
+    );
+    fs::remove_dir_all(root).unwrap();
+}

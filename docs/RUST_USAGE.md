@@ -28,12 +28,16 @@ github-bot <COMMAND>
 github-bot issues <COMMAND>
 github-bot issues validate --input <INPUT> [--concurrency <CONCURRENCY>] [--members <MEMBERS>] [--check-github] [--repo <REPO>]
 github-bot issues plan --input <INPUT> [--concurrency <CONCURRENCY>] --members <MEMBERS> --repo <REPO> --output-dir <OUTPUT_DIR>
+github-bot issues sync --input <INPUT> --members <MEMBERS> --repo <REPO> --output-dir <OUTPUT_DIR>
+github-bot issues sync-apply --plan <SYNC_PLAN> --repo <REPO> [--approve-hash <APPROVE_HASH>] [--write]
 github-bot issues apply --plan <PLAN> --repo <REPO> [--approve-hash <APPROVE_HASH>] [--write]
 ```
 
 - Dùng `-h` hoặc `--help` ở mọi cấp. Cả `github-bot` và `github-bot issues` có lệnh con `help`. Dùng `github-bot -V` hoặc `github-bot --version` để xem phiên bản.
 - `validate` mặc định ngoại tuyến. Thêm `--check-github` thì phải có cả `--members` và `--repo`.
 - `plan` chỉ đọc GitHub. Với `validate` và `plan`, `--concurrency` giới hạn số GET đồng thời từ 1 đến 32, mặc định 8.
+- `sync` chỉ đọc GitHub: so task với issue đã tạo, ghi `SYNC_REPORT.md`, `sync_report.json` và `sync_plan.json` (in `sync_sha256`). Trạng thái: `UNCHANGED`, `DRIFT`, `CONFLICT`, `MISSING`, `ORPHAN`.
+- `sync-apply` chỉ cập nhật metadata (title, thêm assignee/nhãn thiếu) của issue `DRIFT`; không sửa body, không đóng/xóa/mở lại, không tạo nhãn. Cần `--write` và `--approve-hash` bằng `sync_sha256`. Plan có `CONFLICT` hoặc `ORPHAN` ở bất kỳ mục nào bị từ chối cả plan. Thiếu `--write` báo `WRITE_REQUIRED`. Phần body khác và assignee/nhãn thừa chỉ được báo là "cần xử lý tay". Chưa chạy thật với GitHub.
 - `apply` chạy tuần tự. Mặc định hash rỗng. Để ghi, phải có cả `--write` và `--approve-hash` khớp hash tính lại. Thiếu `--write` sẽ báo `WRITE_REQUIRED`.
 
 ## Quy trình an toàn cho Owner trên repo QA
