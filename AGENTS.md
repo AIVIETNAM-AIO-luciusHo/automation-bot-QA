@@ -28,3 +28,7 @@ Thiếu gói hoặc cần mạng: báo BLOCKED, đừng cố cài.
 
 ## Báo cáo cuối (ngắn)
 Vai trò / Task / SHA hoặc trạng thái cây / File đã đổi / Lệnh đã chạy + kết quả thật / BLOCKED / Rủi ro còn lại / Model bạn đang chạy nếu biết.
+
+## Ghi chú M4b (bổ sung)
+
+Từ M4b, executor Rust có đúng hai đường ghi: POST tạo issue và PATCH metadata (title, assignees, labels) qua `issues sync-apply`, đều cần `--write` và `--approve-hash`. Vẫn cấm PUT/DELETE, đóng/mở lại issue và sửa body. Các câu "chỉ POST" ở trên mô tả trạng thái trước M4b. Chi tiết: docs/RUST_CONTRACT.md mục M4b.
