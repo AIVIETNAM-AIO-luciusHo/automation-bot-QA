@@ -38,6 +38,17 @@ enum IssuesCommand {
         #[arg(long)]
         output_dir: PathBuf,
     },
+    /// So task với issue đã tạo, chỉ đọc GitHub: báo UNCHANGED/DRIFT/CONFLICT/MISSING/ORPHAN.
+    Sync {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        members: PathBuf,
+        #[arg(long)]
+        repo: String,
+        #[arg(long)]
+        output_dir: PathBuf,
+    },
     /// Tạo issue theo kế hoạch đã duyệt.
     Apply {
         #[arg(long)]
@@ -128,6 +139,7 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<bool, String> {
     let Command::Issues { command } = Cli::parse().command;
+    let mut sync = false;
     let (input, members, repo, check_github, output, concurrency) = match command {
         IssuesCommand::Apply {
             plan,
@@ -135,6 +147,15 @@ async fn run() -> Result<bool, String> {
             approve_hash,
             write,
         } => return github_bot_github::apply_plan(&plan, &approve_hash, write, &repo).await,
+        IssuesCommand::Sync {
+            input,
+            members,
+            repo,
+            output_dir,
+        } => {
+            sync = true;
+            (input, Some(members), Some(repo), false, Some(output_dir), 8)
+        }
         IssuesCommand::Validate {
             input,
             concurrency,
@@ -196,6 +217,39 @@ async fn run() -> Result<bool, String> {
     }
     if output.is_some() && errors > 0 {
         return Ok(false);
+    }
+    if sync {
+        use github_bot_core::sync::{build_sync_report, SyncStatus};
+        let dir = output.expect("sync luôn có output-dir");
+        check_output(&dir, &["SYNC_REPORT.md", "sync_report.json"]).map_err(|_| {
+            "[OUTPUT_ERROR] Thư mục đầu ra không hợp lệ (ngoài workspace hoặc symlink)."
+        })?;
+        let client = GitHubClient::from_env().map_err(|e| format!("[{}] {}", e.code, e.message))?;
+        // Chỉ GET. Không đọc được danh sách đầy đủ thì không báo cáo (fail closed).
+        let issues = client
+            .list_issue_details(&repo)
+            .await
+            .map_err(|e| format!("[{}] {}", e.code, e.message))?;
+        let report = build_sync_report(&repo, &source, &tasks, &resolved, &issues)
+            .map_err(|e| format!("[SYNC_ERROR] {e}"))?;
+        write_files(
+            &dir,
+            &[
+                ("SYNC_REPORT.md", report.render_md()),
+                ("sync_report.json", report.render_json()),
+            ],
+        )
+        .map_err(|_| "[OUTPUT_ERROR] Không ghi được artifact mới trong workspace.")?;
+        println!(
+            "{} task, {} UNCHANGED, {} DRIFT, {} CONFLICT, {} MISSING, {} ORPHAN.",
+            tasks.len(),
+            report.count(SyncStatus::Unchanged),
+            report.count(SyncStatus::Drift),
+            report.count(SyncStatus::Conflict),
+            report.count(SyncStatus::Missing),
+            report.count(SyncStatus::Orphan),
+        );
+        return Ok(report.is_clean() && blocks == 0);
     }
     if check_github {
         let client = GitHubClient::from_env()
@@ -259,7 +313,18 @@ async fn run() -> Result<bool, String> {
 }
 
 fn save(dir: &std::path::Path, plan: &github_bot_core::planning::Plan) -> std::io::Result<()> {
-    use std::{fs, io::Write, path::Component};
+    write_files(
+        dir,
+        &[
+            ("PREVIEW.md", plan.render_md()),
+            ("plan.json", plan.render_json()),
+        ],
+    )
+}
+
+/// Kiểm (và nếu `create` thì tạo) thư mục đầu ra trong workspace; từ chối symlink và thành phần lạ.
+fn output_dir(dir: &std::path::Path, create: bool) -> std::io::Result<std::path::PathBuf> {
+    use std::{fs, path::Component};
     let mut current = std::env::current_dir()?.canonicalize()?;
     let target = current.join(dir);
     let relative = target
@@ -271,23 +336,40 @@ fn save(dir: &std::path::Path, plan: &github_bot_core::planning::Plan) -> std::i
             Component::CurDir => continue,
             _ => return Err(std::io::ErrorKind::InvalidInput.into()),
         }
-        if current.is_symlink() {
+        if current.is_symlink() || (current.exists() && !current.is_dir()) {
             return Err(std::io::ErrorKind::InvalidInput.into());
         }
-        if !current.exists() {
+        if create && !current.exists() {
             fs::create_dir(&current)?;
         }
     }
-    let preview = current.join("PREVIEW.md");
-    let json = current.join("plan.json");
-    if [&preview, &json]
-        .iter()
-        .any(|p| p.is_symlink() || (p.exists() && !p.is_file()))
-    {
+    Ok(current)
+}
+
+/// Từ chối artifact đích là symlink hoặc không phải tệp thường.
+fn check_targets(current: &std::path::Path, names: &[&str]) -> std::io::Result<()> {
+    if names.iter().any(|n| {
+        let p = current.join(n);
+        p.is_symlink() || (p.exists() && !p.is_file())
+    }) {
         return Err(std::io::ErrorKind::InvalidInput.into());
     }
-    // Thay từng artifact bằng rename để không ghi xuyên hard link.
-    for (path, text) in [(preview, plan.render_md()), (json, plan.render_json())] {
+    Ok(())
+}
+
+/// Kiểm trước (không tạo gì) để lỗi đường dẫn đầu ra dừng chương trình trước khi đọc GitHub.
+fn check_output(dir: &std::path::Path, names: &[&str]) -> std::io::Result<()> {
+    check_targets(&output_dir(dir, false)?, names)
+}
+
+/// Ghi các artifact (tên cố định) vào thư mục trong workspace; ghi xuyên hard link bị chặn bằng rename.
+fn write_files(dir: &std::path::Path, files: &[(&str, String)]) -> std::io::Result<()> {
+    use std::{fs, io::Write};
+    let current = output_dir(dir, true)?;
+    let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+    check_targets(&current, &names)?;
+    for (name, text) in files {
+        let path = current.join(name);
         let temp = path.with_extension(format!("tmp-{}", std::process::id()));
         let mut file = fs::File::create_new(&temp)?;
         if let Err(e) = file

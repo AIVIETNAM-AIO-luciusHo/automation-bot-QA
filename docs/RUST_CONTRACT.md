@@ -265,3 +265,45 @@ theo tải máy và chỉ phản ánh bước đọc giả lập.
 | 1000 | 1 | 85.5 | 86.6 | 65.5 | 69.4 |
 | 1000 | 5 | 166.4 | 175.8 | 70.5 | 65.2 |
 | 1000 | 20 | 472.3 | 497.6 | 112.0 | 71.6 |
+
+## M4a: `issues sync` chỉ đọc (Rust)
+
+```sh
+github-bot issues sync --input tasks.md --members members.yaml --repo OWNER/REPO --output-dir out
+```
+
+Cần `GITHUB_TOKEN`. Chỉ GET (`/issues?state=all`, phân trang như `plan`); không đóng, xóa, mở lại,
+sửa hay comment, không có cờ ghi. Ghi hai tệp vào `output-dir` (cùng quy tắc an toàn như `plan`:
+trong workspace, từ chối symlink): `SYNC_REPORT.md` và `sync_report.json`
+(`schema_version: "sync-v1"`, không có hash vì không có bước duyệt). Thư mục đầu ra được kiểm
+(ngoài workspace, symlink, tệp đích là symlink) TRƯỚC khi đọc GitHub và không tạo gì khi kiểm.
+Mọi chuỗi lấy từ GitHub hoặc Markdown (tiêu đề mục, login, nhãn…) được thoát ký tự điều khiển,
+bidi và zero-width thành `\u{XXXX}` trước khi vào `differences`/`notes`.
+
+Khóa tìm issue giống `plan`: marker dòng cuối, cùng nguồn, ID không phân biệt hoa/thường, bỏ PR.
+Giá trị mong đợi lấy từ chính bộ dựng plan (title, body, assignees, labels) với repo trống.
+
+| Trạng thái | Điều kiện |
+| --- | --- |
+| `UNCHANGED` | Đúng một issue có marker cuối và mọi mục dưới đây khớp |
+| `DRIFT` | Có issue nhưng khác. `differences` liệt kê: `title`; `assignees: thiếu […] thừa […]` (login không phân biệt hoa/thường); `labels: thiếu […] thừa […]` (casefold Unicode); `body: vùng '<tên>' khác` hoặc `body: thiếu vùng '<tên>'` |
+| `CONFLICT` | Fail closed, không so sánh: marker trùng (kể cả cùng issue), marker nằm giữa body, marker khác nguồn, hoặc task không phân giải được (assignee lạ…). Lý do ở `notes` |
+| `MISSING` | Task chưa có issue (dùng `plan` rồi `apply`). Ngoài bốn trạng thái ban đầu vì cần cho task mới |
+| `ORPHAN` | Issue có marker cuối của nguồn này nhưng task không còn trong file. `task_id` là ID viết hoa; giữ nguyên issue |
+
+Body so theo vùng `## Tiêu đề` sau khi chuẩn hóa CRLF và bỏ marker cuối, theo thứ tự xuất hiện của từng
+tên vùng. Issue có nhiều hơn số lần mong đợi cùng một tên vùng là `DRIFT`
+(`body: mục trùng tên '<tên>' (n lần, mong đợi m)`), không bị bỏ im lặng. Vùng không nằm trong body
+dựng sẵn, và văn bản trước vùng đầu tiên, là nội dung của người dùng: ghi vào `notes`, không phải
+khác biệt. Issue đã đóng vẫn được so sánh và có ghi chú "đã đóng".
+
+Mã thoát: `0` khi mọi task `UNCHANGED` (không có `DRIFT`, `CONFLICT`, `MISSING`, `ORPHAN`: chạy lại
+không phát sinh việc); `1` khi có bất kỳ trạng thái khác, hoặc khi Markdown có lỗi (như `plan`: in
+chẩn đoán và không ghi artifact); `2` khi lỗi token, repo, tệp, danh bạ, thư mục đầu ra hoặc GitHub
+(không đọc đủ danh sách issue, phản hồi sai).
+
+Giới hạn đã biết: chưa lưu trạng thái cũ để phân biệt người dùng sửa tay với task đổi, nên mọi
+khác biệt là `DRIFT` và chưa có `CONFLICT` kiểu "cùng vùng bị sửa"; assignee và nhãn của
+người dùng thêm vào cũng hiện là `thừa`. M4b (ghi) cần quyết định cách lưu trạng thái trước khi cập
+nhật. ID của `ORPHAN` được suy từ khóa casefold nên ID viết thường nguyên bản hiển thị bằng chữ hoa.
+Chưa chạy thật trên GitHub; mọi test dùng GitHub giả.
